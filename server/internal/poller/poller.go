@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -214,23 +213,11 @@ func (p *Poller) Stop() {
 	p.running = false
 }
 
-// PollOnce executes a single thread check cycle and evaluates follow-up draft generation.
+// PollOnce executes a single reply-check cycle.
 func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	report := &PollReport{}
-
-	// Load settings
-	var settings model.Settings
-	if p.settingsStore != nil {
-		if s, err := p.settingsStore.Get(ctx); err == nil && s != nil {
-			settings = *s
-		} else {
-			settings = model.DefaultSettings()
-		}
-	} else {
-		settings = model.DefaultSettings()
-	}
 
 	// 1. Check mail
 	if p.syncer != nil {
@@ -301,121 +288,6 @@ func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
 		}
 	}
 
-	// 2. Evaluate Follow-Up 1 Drafts
-	if p.outreachStore != nil {
-		f1Hours := settings.FollowupAfterHours
-		if f1Hours <= 0 {
-			f1Hours = 24
-		}
-
-		needingF1, err := p.outreachStore.GetSentOutreachNeedingFollowup1(ctx, f1Hours)
-		if err != nil {
-			return report, fmt.Errorf("failed to find emails needing a follow-up: %w", err)
-		} else {
-			for _, o := range needingF1 {
-				// Max 2 follow-ups per contact ever
-				count, _ := p.outreachStore.CountFollowupsForContact(ctx, o.ContactID)
-				if count >= 2 {
-					continue
-				}
-
-				f1Status := model.OutreachStatusDraft
-				if !settings.ApprovalMode {
-					f1Status = model.OutreachStatusQueued
-				}
-
-				subject := o.Subject
-				if !strings.HasPrefix(strings.ToLower(subject), "re:") {
-					subject = "Re: " + subject
-				}
-
-				role := o.Role
-				if role == "" {
-					role = "the role"
-				}
-				company := o.Company
-				if company == "" {
-					company = "your team"
-				}
-
-				body := fmt.Sprintf(
-					"Hi,\n\nFollowing up on my previous email regarding the %s position at %s. I wanted to see if you had a brief moment to review my background and attached resume.\n\nI remain very interested and look forward to hearing from you.\n\nBest regards,",
-					role, company,
-				)
-
-				_, createErr := p.outreachStore.CreateOutreach(ctx, &model.Outreach{
-					ContactID:      o.ContactID,
-					PostID:         o.PostID,
-					Kind:           model.OutreachKindFollowup1,
-					Subject:        subject,
-					Body:           body,
-					Status:         f1Status,
-					GmailThreadID:  o.GmailThreadID,
-					GmailMessageID: o.GmailMessageID, // Serves as In-Reply-To reference
-				})
-
-				if createErr == nil {
-					report.Followup1Drafted++
-					p.logger.Info("followup1 draft created", "contact_id", o.ContactID, "status", f1Status)
-				}
-			}
-		}
-	}
-
-	// 3. Evaluate Follow-Up 2 Drafts (Final)
-	if p.outreachStore != nil {
-		needingF2, err := p.outreachStore.GetSentOutreachNeedingFollowup2(ctx, 24)
-		if err != nil {
-			return report, fmt.Errorf("failed to find emails needing a final follow-up: %w", err)
-		} else {
-			for _, o := range needingF2 {
-				count, _ := p.outreachStore.CountFollowupsForContact(ctx, o.ContactID)
-				if count >= 2 {
-					continue
-				}
-
-				f2Status := model.OutreachStatusDraft
-				if !settings.ApprovalMode {
-					f2Status = model.OutreachStatusQueued
-				}
-
-				subject := o.Subject
-				if !strings.HasPrefix(strings.ToLower(subject), "re:") {
-					subject = "Re: " + subject
-				}
-
-				role := o.Role
-				if role == "" {
-					role = "the role"
-				}
-				company := o.Company
-				if company == "" {
-					company = "your team"
-				}
-
-				body := fmt.Sprintf(
-					"Hi,\n\nOne final check-in regarding the %s role at %s. If the position has already been filled or priorities have shifted, no worries at all.\n\nThanks again for your time and consideration.\n\nBest regards,",
-					role, company,
-				)
-
-				_, createErr := p.outreachStore.CreateOutreach(ctx, &model.Outreach{
-					ContactID:      o.ContactID,
-					PostID:         o.PostID,
-					Kind:           model.OutreachKindFollowup2,
-					Subject:        subject,
-					Body:           body,
-					Status:         f2Status,
-					GmailThreadID:  o.GmailThreadID,
-					GmailMessageID: o.GmailMessageID,
-				})
-
-				if createErr == nil {
-					report.Followup2Drafted++
-					p.logger.Info("followup2 (final) draft created", "contact_id", o.ContactID, "status", f2Status)
-				}
-			}
-		}
-	}
-
+	// Automatic follow-up generation is disabled; only reply detection runs.
 	return report, nil
 }

@@ -228,20 +228,14 @@ func TestPoller_FollowupDraftGeneration(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if report.Followup1Drafted != 1 {
-		t.Errorf("expected 1 followup1 drafted, got %d", report.Followup1Drafted)
+	if report.Followup1Drafted != 0 {
+		t.Errorf("expected 0 followup1 drafted (auto follow-ups disabled), got %d", report.Followup1Drafted)
 	}
-	if report.Followup2Drafted != 1 {
-		t.Errorf("expected 1 followup2 drafted, got %d", report.Followup2Drafted)
+	if report.Followup2Drafted != 0 {
+		t.Errorf("expected 0 followup2 drafted (auto follow-ups disabled), got %d", report.Followup2Drafted)
 	}
-	if len(outreachStore.createdOutreach) != 2 {
-		t.Fatalf("expected 2 created followups, got %d", len(outreachStore.createdOutreach))
-	}
-	// Verify created followups are drafts
-	for _, f := range outreachStore.createdOutreach {
-		if f.Status != model.OutreachStatusDraft {
-			t.Errorf("expected followup status to be draft under approval_mode, got: %s", f.Status)
-		}
+	if len(outreachStore.createdOutreach) != 0 {
+		t.Fatalf("expected 0 created followups, got %d", len(outreachStore.createdOutreach))
 	}
 }
 
