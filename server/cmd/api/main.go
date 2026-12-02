@@ -15,8 +15,10 @@ import (
 	"emailauto-server/internal/database"
 	"emailauto-server/internal/gmail"
 	"emailauto-server/internal/handler"
+	"emailauto-server/internal/hire"
 	"emailauto-server/internal/llm"
 	"emailauto-server/internal/logging"
+	"emailauto-server/internal/mailbox"
 	"emailauto-server/internal/orchestrator"
 	"emailauto-server/internal/pipeline"
 	"emailauto-server/internal/poller"
@@ -146,6 +148,21 @@ func main() {
 		gmailService,
 		logger,
 	)
+	// Multiple Gmail accounts: per-account sending and reply tracking (needs the database)
+	var mailRepo *mailbox.Repository
+	var mailManager *mailbox.Manager
+	if dbErr == nil {
+		mailRepo = mailbox.NewRepository(db.Pool)
+		mailManager = mailbox.NewManager(mailRepo, mailbox.Config{
+			ClientID:      cfg.GoogleClientID,
+			ClientSecret:  cfg.GoogleClientSecret,
+			RedirectURL:   cfg.GoogleRedirectURL,
+			EncryptionKey: cfg.EncryptionKey,
+			Logger:        logger,
+		})
+		senderService.WithRouter(mailManager)
+		pollerService.WithSyncer(mailManager)
+	}
 	pollerService.Start()
 	defer pollerService.Stop()
 
@@ -161,6 +178,26 @@ func main() {
 	_ = orchestratorService.InitFromDB(ctx)
 	orchestratorService.Start()
 	defer orchestratorService.Stop()
+
+	// Job applications (/hire) need the database
+	var hireHandler *hire.Handler
+	if dbErr == nil {
+		hireStore := hire.NewRepository(db.Pool)
+		hireProfile := repository.NewProfileRepository(db.Pool)
+		hireService := hire.NewService(
+			hireStore,
+			hire.NewWorkerClient(cfg.WorkerURL, cfg.UploadDir),
+			hireProfile,
+			hire.NewGeminiProvider(cfg.GeminiAPIKey, cfg.GeminiRPM, cfg.GeminiTimeout, logger),
+			logger,
+		)
+		hireHandler = hire.NewHandler(hireStore, hireService, hireProfile)
+	}
+
+	var mailHandler *mailbox.Handler
+	if mailManager != nil {
+		mailHandler = mailbox.NewHandler(mailRepo, mailManager, pollerService, senderService, cfg.FrontendURL)
+	}
 
 	r := handler.SetupRouter(handler.RouterDependencies{
 		Config:        cfg,
@@ -179,6 +216,8 @@ func main() {
 		Poller:        pollerService,
 		GmailService:  gmailService,
 		WorkerClient:  workerClient,
+		Hire:          hireHandler,
+		Mail:          mailHandler,
 	})
 
 	srv := &http.Server{

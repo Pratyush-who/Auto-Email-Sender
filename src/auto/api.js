@@ -159,13 +159,6 @@ export const api = {
     })
   },
 
-  async bulkApproveOutreach(ids) {
-    for (const id of ids) {
-      await this.approveOutreach(id)
-    }
-    return { success: true, count: ids.length }
-  },
-
   async bulkSkipOutreach(ids) {
     for (const id of ids) {
       await this.skipOutreach(id)
@@ -175,33 +168,6 @@ export const api = {
 
   async clearQueue() {
     return request('/api/outreach/queue', { method: 'DELETE' })
-  },
-
-  async bulkSendOutreach(ids) {
-    let sentCount = 0
-    let failedCount = 0
-    let lastError = ''
-    for (const id of ids) {
-      await this.approveOutreach(id)
-      const res = await this.sendNext(true)
-      if (res?.sent) {
-        sentCount++
-      } else {
-        failedCount++
-        lastError = res?.error || res?.reason || lastError || 'Failed to dispatch email'
-      }
-    }
-    return {
-      sent: sentCount > 0,
-      sentCount,
-      failedCount,
-      reason: lastError,
-    }
-  },
-
-  async sendOutreachNow(id) {
-    await this.approveOutreach(id)
-    return await this.sendNext(true)
   },
 
   async updateOutreach(id, { subject, body, status }) {
@@ -229,19 +195,6 @@ export const api = {
 
   async stopAllSender() {
     return request('/api/sender/stop-all', { method: 'POST' })
-  },
-
-  async getReplies() {
-    try {
-      const data = await request('/api/replies')
-      return Array.isArray(data) ? data : []
-    } catch {
-      return []
-    }
-  },
-
-  async pollNow() {
-    return request('/api/poller/poll', { method: 'POST' })
   },
 
   async sendNext(force = false) {
@@ -299,10 +252,6 @@ export const api = {
     } catch {
       return { connected: false, email: '' }
     }
-  },
-
-  async disconnectGoogle() {
-    return request('/auth/disconnect', { method: 'POST' })
   },
 
   async openLinkedInLogin() {

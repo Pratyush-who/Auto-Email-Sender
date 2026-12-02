@@ -1,0 +1,240 @@
+/* Styles for /hire. Colors come from the shared tokens in index.css. */
+
+.hire-shell {
+  width: min(1100px, 100%);
+  margin: 0.75rem auto;
+  padding: 1.2rem 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.hire-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.hire-stack[hidden] {
+  display: none;
+}
+
+.hire-header,
+.hire-row,
+.hire-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+
+.hire-shell a {
+  color: #60a5fa;
+}
+
+.hire-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 1.1rem;
+  border: 1px solid var(--line-1);
+  border-radius: 14px;
+  background: linear-gradient(160deg, var(--surface-1), var(--surface-2));
+}
+
+.hire-card p {
+  margin: 0;
+}
+
+.hire-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.8rem;
+}
+
+.hire-wide {
+  grid-column: 1 / -1;
+}
+
+.hire-field {
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+  font-size: 0.85rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hire-field input,
+.hire-field select,
+.hire-field textarea {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  color: var(--text-main);
+  background: var(--surface-0);
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+}
+
+.hire-field textarea {
+  resize: vertical;
+}
+
+.hire-field :disabled {
+  opacity: 0.45;
+}
+
+.hire-actions,
+.hire-chips,
+.hire-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.hire-btn,
+.hire-chip {
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.hire-chip {
+  border-radius: 999px;
+  border-color: var(--line-1);
+  color: var(--text-dim);
+}
+
+.hire-chip.on {
+  background: #1e3a8a;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.hire-btn.primary {
+  background: #1d4ed8;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.hire-btn.danger {
+  border-color: #dc2626;
+  color: #fca5a5;
+}
+
+.hire-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hire-link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #60a5fa;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.hire-dim {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.hire-note,
+.hire-banner {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid #1e3a8a;
+  border-radius: 8px;
+  background: #0b1224;
+  font-size: 0.9rem;
+}
+
+.hire-banner.bad {
+  border-color: #991b1b;
+  background: #240b0b;
+}
+
+.hire-row {
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line-1);
+  overflow-wrap: anywhere;
+}
+
+.hire-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.hire-job {
+  display: flex;
+  gap: 0.8rem;
+  align-items: flex-start;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line-1);
+}
+
+.hire-job-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.hire-job-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  font-weight: 600;
+}
+
+.hire-score {
+  white-space: nowrap;
+  color: #6ee7b7;
+}
+
+.hire-desc {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 0.8rem;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.85rem;
+  background: var(--surface-0);
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+}
+
+.hire-suggestion {
+  font-size: 0.8rem;
+  color: #fbbf24;
+}
+
+.hire-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 0.8rem 1rem;
+  background: #18181b;
+  border: 1px solid #3b82f6;
+  border-radius: 10px;
+  box-shadow: var(--shadow-soft);
+  z-index: 50;
+}

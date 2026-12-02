@@ -6,6 +6,7 @@ import cors from 'cors'
 import { Guardrails } from './guardrails.js'
 import { scrapeLinkedInPosts, cancelCurrentScrape } from './scraper.js'
 import { processManualImport } from './manual.js'
+import { createHireRoutes } from './hire/routes.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || process.env.WORKER_PORT || 3001)
@@ -23,6 +24,10 @@ let liveProgress = {
   extractedCount: 0,
   message: '',
 }
+
+// Job search for /hire. It shares the Chrome profile with the scraper, so only one runs at a time.
+const hire = createHireRoutes({ userDataDir: USER_DATA_DIR, isOtherBrowserBusy: () => guardrails.isLocked })
+app.use('/hire', hire.router)
 
 // Health check
 app.get('/health', (req, res) => {
@@ -51,6 +56,10 @@ app.post('/scrape', async (req, res) => {
 
   if (!query || !query.trim()) {
     return res.status(400).json({ error: "Missing required field 'query'" })
+  }
+
+  if (hire.isBusy()) {
+    return res.status(409).json({ error: 'BROWSER_BUSY', message: 'A /hire job search is using the browser.' })
   }
 
   // 1. Guardrails check: Concurrency lock and 3 runs/day quota
@@ -144,6 +153,9 @@ app.post('/reset-quota', (req, res) => {
 
 // Open persistent Chrome window on demand for manual LinkedIn login
 app.post('/open-login', async (req, res) => {
+  if (hire.isBusy()) {
+    return res.status(409).json({ error: 'BROWSER_BUSY', message: 'A /hire job search is using the browser.' })
+  }
   try {
     const { chromium } = await import('playwright')
     const path = await import('node:path')

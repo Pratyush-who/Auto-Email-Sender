@@ -158,11 +158,19 @@ Open **[http://localhost:5173/auto](http://localhost:5173/auto)** in your browse
 
 ---
 
-### Step 6: Connect Google Gmail Account
+### Step 6: Connect Gmail Accounts
 
-1. Open `http://localhost:8080/auth/google` in your browser (or click the connect prompt in `/auto`).
-2. Grant permissions for `gmail.send`, `gmail.readonly`, and `userinfo.email`.
-3. You will be redirected back to the dashboard with your offline refresh token securely encrypted in PostgreSQL.
+Open `/auto` → **Settings & Profile** → **Gmail Accounts**. Add as many accounts as you like, using either method:
+
+- **Google sign-in (OAuth):** uses `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` from the environment, or a client ID and secret you enter for that account (register the same redirect URL on it). Grants `gmail.send`, `gmail.readonly` and `userinfo.email`.
+- **App password:** the Gmail address plus a 16-letter [app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification). Sends over SMTP and reads replies over IMAP.
+
+Credentials are stored encrypted with `ENCRYPTION_KEY`. Changing that key means reconnecting every account.
+
+- Every send or approval asks which account to use. Follow-ups stay on the account that sent the first email.
+- The daily cap applies to each account.
+- **Replies & Tracker** checks all accounts shortly after startup, every 30 minutes and on demand (last 60 days). It separates replies, automatic responses and bounces, shows reply rates, and lets you answer from the same thread.
+- Follow-ups are drafted only for accounts whose mailbox check succeeded.
 
 ---
 
@@ -223,6 +231,24 @@ Open **[http://localhost:5173/auto](http://localhost:5173/auto)** in your browse
   - Halts all active and background pipeline runs.
   - Pauses the sender queue.
   - Disarms the engine and turns Autopilot **OFF**.
+
+---
+
+## 💼 `/hire`: LinkedIn Job Applications (phase 1)
+
+Open **[http://localhost:5173/hire](http://localhost:5173/hire)**. It uses the same Docker Compose stack, database and host worker as `/auto`.
+
+**Works now:** saved job searches (filters or a pasted LinkedIn jobs URL), job collection, hard filters, AI fit scoring, a job queue and the answer bank (with resume pre-fill).
+**Not built yet:** filling and submitting applications. Nothing is applied to.
+
+1. Rebuild the server so migration `000002` runs: `docker compose up -d --build server`
+2. Restart the worker (`npm start` in `worker/`). It writes a shared secret to `server/uploads/.hire_token`, which the server needs to call it.
+3. Upload your resume in `/auto`, confirm your answers in `/hire`, then run a search.
+
+Notes:
+- `/auto` and `/hire` share one Chrome profile, so only one can use the browser at a time.
+- LinkedIn's terms prohibit automated access and it can restrict accounts. Keep searches small.
+- If a search finds nothing although LinkedIn shows jobs, check `worker/data/hire_debug/`.
 
 ---
 

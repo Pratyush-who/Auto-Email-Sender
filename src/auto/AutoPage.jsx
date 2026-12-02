@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import './AutoPage.css'
 import { api } from './api'
+import { mailApi } from './mailApi'
+import AccountPicker from './AccountPicker.jsx'
+import AccountsPanel from './AccountsPanel.jsx'
+import RepliesTab from './RepliesTab.jsx'
 
 const ASCII_LOGO = `
  ███████╗███╗   ███╗ █████╗ ██╗██╗      █████╗ ██╗   ██╗████████╗ ██████╗ 
@@ -61,7 +65,10 @@ export default function AutoPage() {
   const [posts, setPosts] = useState([])
   const [contacts, setContacts] = useState([])
   const [outreachList, setOutreachList] = useState([])
-  const [replies, setReplies] = useState([])
+  const [mailData, setMailData] = useState(null)
+  const [mailError, setMailError] = useState('')
+  const [replyStats, setReplyStats] = useState(null)
+  const [pickRequest, setPickRequest] = useState(null)
   const [runs, setRuns] = useState([])
   const [settings, setSettings] = useState(null)
   const [profile, setProfile] = useState(null)
@@ -77,7 +84,6 @@ export default function AutoPage() {
   const [onlyReadyToDraft, setOnlyReadyToDraft] = useState(false)
   const [editingDraftId, setEditingDraftId] = useState(null)
   const [draftEditValues, setDraftEditValues] = useState({ subject: '', body: '' })
-  const [renderTimestamp, setRenderTimestamp] = useState(() => Date.now())
   const [selectedRun, setSelectedRun] = useState(null)
   const [actionLoadingId, setActionLoadingId] = useState(null)
   const [scrapeProgress, setScrapeProgress] = useState(null)
@@ -87,14 +93,31 @@ export default function AutoPage() {
     setTimeout(() => setToast(''), 4500)
   }
 
-  const loadAllData = useCallback(async () => {
+  // Gmail accounts and reply totals
+  const loadMail = useCallback(async () => {
     try {
-      const [sumData, postData, contactData, outData, repData, runData, setts, prof, authData] = await Promise.all([
+      const [accounts, stats] = await Promise.all([mailApi.accounts(), mailApi.stats()])
+      setMailData(accounts)
+      setReplyStats(stats.total)
+      setMailError('')
+    } catch (err) {
+      setMailError(err.message)
+    }
+  }, [])
+
+  useEffect(() => {
+    const first = setTimeout(loadMail, 0)
+    return () => clearTimeout(first)
+  }, [loadMail])
+
+  const loadAllData = useCallback(async () => {
+    loadMail()
+    try {
+      const [sumData, postData, contactData, outData, runData, setts, prof, authData] = await Promise.all([
         api.getDashboardSummary(),
         api.getPosts(),
         api.getContacts(),
         api.getOutreach(),
-        api.getReplies(),
         api.getRuns(),
         api.getSettings(),
         api.getProfile(),
@@ -117,7 +140,6 @@ export default function AutoPage() {
       setPosts(postData || [])
       setContacts(contactData || [])
       setOutreachList(outData || [])
-      setReplies(repData || [])
       setRuns(runData || [])
       setSettings(setts)
       setProfile(prof)
@@ -125,7 +147,7 @@ export default function AutoPage() {
     } catch (err) {
       console.warn('Error loading dashboard data:', err)
     }
-  }, [])
+  }, [loadMail])
 
   // Check URL params for OAuth redirect callback
   useEffect(() => {
@@ -153,12 +175,11 @@ export default function AutoPage() {
 
     async function fetchInitialData() {
       try {
-        const [sumData, postData, contactData, outData, repData, runData, setts, prof, authData] = await Promise.all([
+        const [sumData, postData, contactData, outData, runData, setts, prof, authData] = await Promise.all([
           api.getDashboardSummary(),
           api.getPosts(),
           api.getContacts(),
           api.getOutreach(),
-          api.getReplies(),
           api.getRuns(),
           api.getSettings(),
           api.getProfile(),
@@ -182,7 +203,6 @@ export default function AutoPage() {
           setPosts(postData || [])
           setContacts(contactData || [])
           setOutreachList(outData || [])
-          setReplies(repData || [])
           setRuns(runData || [])
           setSettings(setts)
           setProfile(prof)
@@ -322,7 +342,6 @@ export default function AutoPage() {
         state: 'RUNNING',
       }))
       const res = await api.triggerRun({ query: trimmedQuery, timeFilter, sortBy, maxPosts: 500 })
-      setRenderTimestamp(Date.now())
 
       if (res?.started) {
         setSummary((prev) => ({ ...prev, state: 'RUNNING', armed: true }))
@@ -349,17 +368,34 @@ export default function AutoPage() {
     }
   }
 
-  // On-demand thread check / poll
+  // Check every connected mailbox in the background
   const handlePollThreads = async () => {
     try {
-      showToast('Checking monitored Gmail threads for replies & bounces...')
-      const report = await api.pollNow()
-      await loadAllData()
-      showToast(
-        `Poll complete: ${report.threads_checked || 0} threads checked, ${report.replies_recorded || 0} replies recorded, ${report.followup1_drafted || 0} follow-ups drafted.`
-      )
+      await mailApi.syncNow()
+      setActiveTab('replies')
     } catch (err) {
       showToast(`Poll error: ${err.message}`)
+    }
+  }
+
+  // Ask which account handles a batch. Resolves to null if the user cancels.
+  const pickAccount = (title, count, sends) =>
+    new Promise((resolve) => setPickRequest({ title, count, sends, resolve }))
+
+  const handleAccountChosen = (account) => {
+    pickRequest.resolve(account)
+    setPickRequest(null)
+  }
+
+  const sendBatch = async (ids, account, label) => {
+    const res = await mailApi.sendBatch(ids, account.id, (n, total) =>
+      showToast(`Sending ${n} of ${total} from ${account.email}...`)
+    )
+    await loadAllData()
+    if (res.failedCount === 0) {
+      showToast(`✓ Sent ${res.sentCount} ${label} from ${account.email}`)
+    } else {
+      showToast(`⚠️ Sent ${res.sentCount}, not sent ${res.failedCount}: ${res.reason}`)
     }
   }
 
@@ -469,13 +505,15 @@ export default function AutoPage() {
 
   const handleBulkApprove = async () => {
     if (selectedDraftIds.length === 0) return
-    const count = selectedDraftIds.length
+    const ids = selectedDraftIds
+    const account = await pickAccount('Approve into queue', ids.length, false)
+    if (!account) return
     setActionLoadingId('bulk_approve')
     try {
-      await api.bulkApproveOutreach(selectedDraftIds)
+      const res = await mailApi.assign(ids, account.id)
       setSelectedDraftIds([])
       await loadAllData()
-      showToast(`Approved ${count} outreach drafts into queue`)
+      showToast(`Queued ${res.queued} emails on ${account.email}`)
     } catch (err) {
       showToast(`Bulk approve error: ${err.message}`)
     } finally {
@@ -485,22 +523,13 @@ export default function AutoPage() {
 
   const handleBulkSendNow = async () => {
     if (selectedDraftIds.length === 0) return
-    const count = selectedDraftIds.length
+    const ids = selectedDraftIds
+    const account = await pickAccount('Send selected emails', ids.length, true)
+    if (!account) return
     setActionLoadingId('bulk_send')
-    showToast(`Sending ${count} selected emails now via Gmail...`)
     try {
-      const res = await api.bulkSendOutreach(selectedDraftIds)
       setSelectedDraftIds([])
-      await loadAllData()
-      if (res?.sentCount > 0 && res?.failedCount === 0) {
-        showToast(`✓ Successfully sent ${res.sentCount} emails via Gmail!`)
-      } else if (res?.sentCount > 0 && res?.failedCount > 0) {
-        showToast(`⚠️ Sent ${res.sentCount}, failed ${res.failedCount}: ${res.reason}`)
-      } else if (res?.reason) {
-        showToast(`❌ Send failed (${res.failedCount || count}): ${res.reason}`)
-      } else {
-        showToast(`Dispatched ${count} selected emails`)
-      }
+      await sendBatch(ids, account, 'emails')
     } catch (err) {
       showToast(`Bulk send error: ${err.message}`)
     } finally {
@@ -525,22 +554,13 @@ export default function AutoPage() {
 
   const handleBulkSendQueue = async () => {
     if (selectedQueueIds.length === 0) return
-    const count = selectedQueueIds.length
+    const ids = selectedQueueIds
+    const account = await pickAccount('Send queued emails', ids.length, true)
+    if (!account) return
     setActionLoadingId('bulk_send_queue')
-    showToast(`Sending ${count} queued emails now via Gmail...`)
     try {
-      const res = await api.bulkSendOutreach(selectedQueueIds)
       setSelectedQueueIds([])
-      await loadAllData()
-      if (res?.sentCount > 0 && res?.failedCount === 0) {
-        showToast(`✓ Successfully sent ${res.sentCount} queued emails via Gmail!`)
-      } else if (res?.sentCount > 0 && res?.failedCount > 0) {
-        showToast(`⚠️ Sent ${res.sentCount}, failed ${res.failedCount}: ${res.reason}`)
-      } else if (res?.reason) {
-        showToast(`❌ Queue send failed (${res.failedCount || count}): ${res.reason}`)
-      } else {
-        showToast(`Dispatched ${count} queued emails`)
-      }
+      await sendBatch(ids, account, 'queued emails')
     } catch (err) {
       showToast(`Queue bulk send error: ${err.message}`)
     } finally {
@@ -606,11 +626,13 @@ export default function AutoPage() {
   }
 
   const handleApproveSingle = async (id) => {
+    const account = await pickAccount('Approve into queue', 1, false)
+    if (!account) return
     setActionLoadingId('approve_' + id)
     try {
-      await api.approveOutreach(id)
+      await mailApi.assign([id], account.id)
       await loadAllData()
-      showToast('Outreach approved and placed in queue')
+      showToast(`Queued on ${account.email}`)
     } catch (err) {
       showToast(`Approve error: ${err.message}`)
     } finally {
@@ -619,18 +641,11 @@ export default function AutoPage() {
   }
 
   const handleSendSingleNow = async (id) => {
+    const account = await pickAccount('Send this email', 1, true)
+    if (!account) return
     setActionLoadingId('send_' + id)
-    showToast('Dispatching email via Gmail...')
     try {
-      const res = await api.sendOutreachNow(id)
-      await loadAllData()
-      if (res?.sent) {
-        showToast('✓ Email sent successfully via Gmail!')
-      } else if (res?.reason) {
-        showToast(`⚠️ Send notice: ${res.reason}`)
-      } else {
-        showToast('Dispatch request completed')
-      }
+      await sendBatch([id], account, 'email')
     } catch (err) {
       showToast(`Send error: ${err.message}`)
     } finally {
@@ -646,16 +661,6 @@ export default function AutoPage() {
       showToast('✓ Resume removed. Future emails will not attach a PDF (live link dub.sh/pratyush is used).')
     } catch (err) {
       showToast(`Failed to remove resume: ${err.message}`)
-    }
-  }
-
-  const handleDisconnectGoogle = async () => {
-    try {
-      await api.disconnectGoogle()
-      setAuthStatus({ connected: false, email: '' })
-      showToast('Google account disconnected')
-    } catch (err) {
-      showToast(`Disconnect failed: ${err.message}`)
     }
   }
 
@@ -704,14 +709,17 @@ export default function AutoPage() {
     }
   }
 
+  // The daily cap applies to each connected account.
+  const activeAccounts = (mailData?.accounts || []).filter((a) => a.status !== 'disconnected').length
+  const totalDailyCap = summary.daily_cap * Math.max(1, activeAccounts)
+
   // Buckets
   const drafts = outreachList.filter((o) => o.status === 'draft')
   const queue = outreachList.filter((o) => o.status === 'queued')
-  const sent = [...outreachList.filter((o) => o.status === 'sent')].sort(
+  const sent = [...outreachList.filter((o) => o.status === 'sent' || o.status === 'replied')].sort(
     (a, b) => new Date(b.sent_at || b.updated_at || b.created_at) - new Date(a.sent_at || a.updated_at || a.created_at)
   )
   const failedOutreach = outreachList.filter((o) => o.status === 'failed')
-  const unrepliedSent = sent.filter((s) => !replies.some((r) => r.outreach_id === s.id))
 
   // Group sent emails datewise (local calendar date, newest day & newest time first)
   const sentByDate = (() => {
@@ -743,11 +751,10 @@ export default function AutoPage() {
   const handleResendDay = async (group, sendImmediately = true) => {
     if (!group?.items?.length) return
     const uniqueCount = new Set(group.items.map((i) => (i.contact_email || i.id).toLowerCase().trim())).size
+    let account = null
     if (sendImmediately) {
-      const confirmed = window.confirm(
-        `Resend all ${uniqueCount} unique email${uniqueCount > 1 ? 's' : ''} from "${group.label}" right now via Gmail?`
-      )
-      if (!confirmed) return
+      account = await pickAccount(`Resend emails from ${group.label}`, uniqueCount, true)
+      if (!account) return
     }
 
     const loadKey = `${sendImmediately ? 'resend_now' : 'resend_draft'}_${group.dateKey}`
@@ -758,10 +765,7 @@ export default function AutoPage() {
         : `Creating resend drafts for ${uniqueCount} emails from ${group.label}...`
     )
     try {
-      const batchRes = await api.resendOutreachBatch(
-        group.items.map((i) => i.id),
-        sendImmediately
-      )
+      const batchRes = await api.resendOutreachBatch(group.items.map((i) => i.id), false)
       const createdIds = (batchRes?.created || []).map((c) => c.id).filter(Boolean)
       if (createdIds.length === 0) {
         showToast('No emails could be queued for resend.')
@@ -769,15 +773,7 @@ export default function AutoPage() {
       }
 
       if (sendImmediately) {
-        const sendRes = await api.bulkSendOutreach(createdIds)
-        await loadAllData()
-        if (sendRes?.sentCount > 0 && sendRes?.failedCount === 0) {
-          showToast(`✓ Resent ${sendRes.sentCount} emails from ${group.label}!`)
-        } else if (sendRes?.sentCount > 0) {
-          showToast(`⚠️ Resent ${sendRes.sentCount}, failed ${sendRes.failedCount}: ${sendRes.reason}`)
-        } else {
-          showToast(`❌ Resend failed: ${sendRes?.reason || 'Unknown error'}`)
-        }
+        await sendBatch(createdIds, account, `emails from ${group.label}`)
       } else {
         await loadAllData()
         setSelectedDraftIds(createdIds)
@@ -937,12 +933,12 @@ export default function AutoPage() {
           <div className="cap-meter">
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
               <span className="muted">Daily Cap:</span>
-              <span><strong>{summary.daily_sent} / {summary.daily_cap}</strong></span>
+              <span><strong>{summary.daily_sent} / {totalDailyCap}</strong></span>
             </div>
             <div className="cap-bar-outer">
               <div
                 className="cap-bar-inner"
-                style={{ width: `${Math.min(100, (summary.daily_sent / (summary.daily_cap || 30)) * 100)}%` }}
+                style={{ width: `${Math.min(100, (summary.daily_sent / (totalDailyCap || 30)) * 100)}%` }}
               ></div>
             </div>
           </div>
@@ -1112,7 +1108,7 @@ export default function AutoPage() {
           className={`tab-btn ${activeTab === 'replies' ? 'active' : ''}`}
           onClick={() => setActiveTab('replies')}
         >
-          Replies & Tracker <span className="badge">{replies.length}</span>
+          Replies & Tracker <span className="badge">{replyStats?.replied ?? 0}</span>
         </button>
         <button
           type="button"
@@ -1928,7 +1924,7 @@ export default function AutoPage() {
                     <div>
                       <h3 style={{ margin: 0 }}>{q.subject}</h3>
                       <p className="muted" style={{ fontSize: '0.85rem', marginTop: '0.2rem' }}>
-                        To: <strong>{q.contact_email}</strong> • {q.company}
+                        To: <strong>{q.contact_email}</strong> • {q.company} • From: <strong>{q.account_email || 'not chosen yet'}</strong>
                       </p>
                     </div>
                   </div>
@@ -2038,10 +2034,10 @@ export default function AutoPage() {
                               <div>
                                 <h3 style={{ margin: 0, fontSize: '0.98rem' }}>{s.subject}</h3>
                                 <p className="muted" style={{ fontSize: '0.84rem', margin: '0.25rem 0 0' }}>
-                                  To: <strong>{s.contact_email}</strong> • {s.company || 'Unknown company'} • 🕒 {sentTime}
+                                  To: <strong>{s.contact_email}</strong> • {s.company || 'Unknown company'} • 🕒 {sentTime}{s.account_email ? ` • via ${s.account_email}` : ''}
                                 </p>
                               </div>
-                              <span className="tag tag-paid">DELIVERED</span>
+                              <span className="tag tag-paid">{s.status === 'replied' ? 'REPLIED' : 'SENT'}</span>
                             </div>
                             {s.gmail_message_id ? (
                               <p className="muted" style={{ fontSize: '0.76rem', margin: '0.35rem 0 0' }}>
@@ -2060,86 +2056,8 @@ export default function AutoPage() {
         </section>
       )}
 
-      {/* Tab Content 5: Replies & Unreplied Follow-up Tracker */}
-      {activeTab === 'replies' && (
-        <div style={{ display: 'grid', gap: '1.2rem' }}>
-          {/* Section A: Inbound Replies */}
-          <section className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.6rem' }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Inbound Replies ({replies.length})</h2>
-                <p className="muted" style={{ margin: '0.2rem 0 0 0', fontSize: '0.88rem' }}>
-                  Replies detected by the 30-minute background thread poller.
-                </p>
-              </div>
-              <button type="button" className="btn-poll" onClick={handlePollThreads}>
-                ⟳ Poll Gmail Now
-              </button>
-            </div>
-
-            {replies.length === 0 ? (
-              <p className="muted">No inbound replies recorded yet. Poller runs every 30 minutes while server is active.</p>
-            ) : (
-              replies.map((r) => (
-                <div key={r.id} className="item-card" style={r.is_bounce ? { borderLeft: '4px solid #ef4444' } : { borderLeft: '4px solid #10b981' }}>
-                  <div className="item-card-header">
-                    <div>
-                      <h3 style={{ margin: 0 }}>{r.subject}</h3>
-                      <p className="muted" style={{ fontSize: '0.85rem' }}>
-                        From: <strong>{r.from}</strong> • {new Date(r.received_at).toLocaleString()}
-                      </p>
-                    </div>
-                    {r.is_bounce ? (
-                      <span className="tag tag-bounce">BOUNCE / FAILED</span>
-                    ) : (
-                      <span className="tag tag-paid">REPLIED</span>
-                    )}
-                  </div>
-                  <p style={{ margin: '0.4rem 0', fontSize: '0.9rem', color: '#e4e4e7' }}>{r.snippet}</p>
-                  {r.bounce_reason ? (
-                    <p className="muted" style={{ fontSize: '0.8rem', color: '#fca5a5', margin: 0 }}>
-                      Bounce Reason: {r.bounce_reason} (Recipient contact invalidated to prevent further attempts)
-                    </p>
-                  ) : null}
-                </div>
-              ))
-            )}
-          </section>
-
-          {/* Section B: Sent Emails Awaiting Replies */}
-          <section className="card">
-            <h2>Outreach Awaiting Reply ({unrepliedSent.length})</h2>
-            <p className="muted" style={{ fontSize: '0.88rem' }}>
-              Tracks follow-up eligibility. If unreplied after 24h, the poller drafts a follow-up for your manual approval.
-            </p>
-            {unrepliedSent.length === 0 ? (
-              <p className="muted">No pending sent emails awaiting responses.</p>
-            ) : (
-              unrepliedSent.map((item) => {
-                const hoursAgo = item.sent_at
-                  ? Math.floor((renderTimestamp - new Date(item.sent_at).getTime()) / (1000 * 3600))
-                  : 0
-
-                return (
-                  <div key={item.id} className="item-card">
-                    <div className="item-card-header">
-                      <div>
-                        <h3 style={{ margin: 0 }}>{item.subject}</h3>
-                        <p className="muted" style={{ fontSize: '0.85rem' }}>
-                          To: <strong>{item.contact_email}</strong> • Sent {hoursAgo}h ago
-                        </p>
-                      </div>
-                      <span className="pill pill-idle">
-                        {hoursAgo >= 24 ? 'FOLLOW-UP ELIGIBLE' : `WAITING (${Math.max(0, 24 - hoursAgo)}h left)`}
-                      </span>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </section>
-        </div>
-      )}
+      {/* Tab Content 5: Replies & Tracker */}
+      {activeTab === 'replies' && <RepliesTab notify={showToast} onSynced={loadAllData} />}
 
       {/* Tab Content 6: Run History */}
       {activeTab === 'history' && (
@@ -2346,54 +2264,12 @@ export default function AutoPage() {
       )}
 
       {/* Tab Content 7: Settings & Profile */}
+      {activeTab === 'settings' && (
+        <AccountsPanel data={mailData} error={mailError} dailyCap={settings?.daily_cap ?? 100} onChanged={loadAllData} notify={showToast} />
+      )}
+
       {activeTab === 'settings' && settings && profile && (
         <form onSubmit={handleSaveSettings} style={{ display: 'grid', gap: '1.2rem' }}>
-          {/* Google Account Connection Card */}
-          <section className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Google Account & Gmail Dispatch</h2>
-                <p className="muted" style={{ margin: '0.3rem 0 0 0', fontSize: '0.88rem' }}>
-                  Required to send emails from your personal/work Gmail account and monitor replies.
-                </p>
-              </div>
-              <div>
-                {authStatus.connected ? (
-                  <div style={{ display: 'flex', gap: '0.8rem', alignItems: 'center' }}>
-                    <span className="tag tag-paid" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>
-                      ✓ Connected: {authStatus.email || 'Authorized'}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={handleDisconnectGoogle}
-                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.75rem', borderColor: '#ef4444', color: '#f87171' }}
-                    >
-                      Disconnect
-                    </button>
-                  </div>
-                ) : (
-                  <a
-                    href="http://localhost:8080/auth/google"
-                    className="btn"
-                    style={{
-                      background: '#3b82f6',
-                      color: '#fff',
-                      textDecoration: 'none',
-                      padding: '0.45rem 1rem',
-                      fontSize: '0.88rem',
-                      fontWeight: 600,
-                      borderRadius: '4px',
-                      display: 'inline-block'
-                    }}
-                  >
-                    Connect Gmail Account ↗
-                  </a>
-                )}
-              </div>
-            </div>
-          </section>
-
           {/* Profile Section */}
           <section className="card">
             <h2>Candidate Profile & Resume (LLM Context)</h2>
@@ -2654,6 +2530,10 @@ export default function AutoPage() {
       <footer className="app-footer">
         <p>Autonomous Job Engine • Go, Chi, PostgreSQL, Playwright & Gemini 2.5 Flash</p>
       </footer>
+
+      {pickRequest && (
+        <AccountPicker request={pickRequest} accounts={mailData?.accounts || []} dailyCap={settings?.daily_cap ?? 100} onChoose={handleAccountChosen} />
+      )}
     </main>
   )
 }

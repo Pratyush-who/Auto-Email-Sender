@@ -2,6 +2,7 @@ package sender
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -52,6 +53,38 @@ type EmailSender interface {
 	SendMail(ctx context.Context, to, subject, body string, attachments []gmail.Attachment, inReplyTo, references, threadID string) (messageID, threadIDOut string, err error)
 }
 
+// ErrAccountNotChosen means several accounts are connected and none was picked for an email.
+var ErrAccountNotChosen = errors.New("choose which account should send this email")
+
+// Route is the account selected for one email.
+type Route struct {
+	AccountID    string
+	AccountEmail string
+	Mailer       EmailSender
+	SentToday    int
+	// Threading headers for follow-ups.
+	InReplyTo, References, ThreadID string
+	Close                           func()
+}
+
+// AccountRouter picks the sending account when several are supported.
+type AccountRouter interface {
+	Route(ctx context.Context, o model.Outreach) (*Route, error)
+	Sent(ctx context.Context, outreachID string, route *Route, messageID string) error
+	Failed(ctx context.Context, accountID, reason string)
+}
+
+// outreachGetter loads one chosen email.
+type outreachGetter interface {
+	GetOutreachByID(ctx context.Context, id string) (*model.Outreach, error)
+}
+
+// WithRouter enables per-account sending. The daily cap then applies to each account.
+func (s *Sender) WithRouter(r AccountRouter) *Sender {
+	s.router = r
+	return s
+}
+
 // StatusReport provides a snapshot of sender state and metrics.
 type StatusReport struct {
 	State       SenderStatus `json:"state"`
@@ -82,6 +115,7 @@ type Sender struct {
 	profileStore  ProfileStore
 	settingsStore SettingsStore
 	mailer        EmailSender
+	router        AccountRouter
 	logger        *slog.Logger
 
 	// Testable hooks
@@ -200,6 +234,18 @@ func (s *Sender) GetStatus(ctx context.Context) (*StatusReport, error) {
 // SendNext picks the next approved/queued outreach and attempts to send it while enforcing all guardrails.
 // If force is true, it bypasses the send_window restrictions (used for manual on-demand dispatches).
 func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) {
+	return s.dispatch(ctx, "", force)
+}
+
+// SendByID sends one queued email chosen by the user, skipping the send window and cooldown.
+func (s *Sender) SendByID(ctx context.Context, id string) (*SendResult, error) {
+	if strings.TrimSpace(id) == "" {
+		return &SendResult{Skipped: true, Reason: "no email chosen"}, nil
+	}
+	return s.dispatch(ctx, id, true)
+}
+
+func (s *Sender) dispatch(ctx context.Context, id string, force bool) (*SendResult, error) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 
@@ -245,29 +291,26 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 		}
 	}
 
-	// 3. Enforce daily_cap (default 30)
-	sentToday, err := s.outreachStore.CountSentToday(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to count sent today: %w", err)
-	}
-	if sentToday >= settings.DailyCap {
-		s.logger.Info("send skipped: daily cap reached", "sent", sentToday, "cap", settings.DailyCap)
-		return &SendResult{
-			Skipped: true,
-			Reason:  fmt.Sprintf("daily send cap (%d/%d) reached for today", sentToday, settings.DailyCap),
-		}, nil
-	}
-
-	// 4. Fetch next pending outreach (approved or queued)
-	pending, err := s.outreachStore.GetPendingOutreachToSend(ctx, 1)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch pending outreach: %w", err)
-	}
-	if len(pending) == 0 {
-		return &SendResult{Skipped: true, Reason: "no approved or queued outreach waiting in queue"}, nil
+	// 3. Without account routing the daily cap is global
+	if s.router == nil {
+		sentToday, err := s.outreachStore.CountSentToday(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to count sent today: %w", err)
+		}
+		if sentToday >= settings.DailyCap {
+			s.logger.Info("send skipped: daily cap reached", "sent", sentToday, "cap", settings.DailyCap)
+			return capReached(sentToday, settings.DailyCap, ""), nil
+		}
 	}
 
-	target := pending[0]
+	// 4. Pick the email and the account that will send it
+	target, route, skipped, err := s.pick(ctx, id, settings.DailyCap)
+	if err != nil || skipped != nil {
+		return skipped, err
+	}
+	if route != nil && route.Close != nil {
+		defer route.Close()
+	}
 
 	// 5-6. Duplicate & cooldown guardrails (skipped when force=true for explicit manual resends)
 	if !force {
@@ -282,9 +325,17 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 			}
 		}
 
-		// 6. Guardrail: Never email the same address or same company twice within 30 days
-		hasRecent, err := s.outreachStore.HasSentToAddressOrCompanyWithinDays(ctx, target.ContactEmail, target.Company, 30)
-		if err == nil && hasRecent {
+		// 6. Guardrail: Never email the same address or same company twice within 30 days.
+		// Follow-ups are expected to reach someone already contacted.
+		hasRecent := false
+		if target.Kind != model.OutreachKindFollowup1 && target.Kind != model.OutreachKindFollowup2 {
+			var checkErr error
+			hasRecent, checkErr = s.outreachStore.HasSentToAddressOrCompanyWithinDays(ctx, target.ContactEmail, target.Company, 30)
+			if checkErr != nil {
+				return nil, fmt.Errorf("failed to check the contact cooldown: %w", checkErr)
+			}
+		}
+		if hasRecent {
 			reason := fmt.Sprintf("email (%s) or company (%s) already contacted within the last 30 days", target.ContactEmail, target.Company)
 			s.logger.Warn("skipping outreach", "outreach_id", target.ID, "reason", reason)
 			_ = s.outreachStore.UpdateStatus(ctx, target.ID, model.OutreachStatusSkipped, "", "", reason, nil)
@@ -325,7 +376,13 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 	}
 
 	// 8. Dispatch email via Gmail
-	if s.mailer == nil {
+	mailer := s.mailer
+	var inReplyTo, references, threadIn string
+	if route != nil {
+		mailer = route.Mailer
+		inReplyTo, references, threadIn = route.InReplyTo, route.References, route.ThreadID
+	}
+	if mailer == nil {
 		return &SendResult{
 			OutreachID: target.ID,
 			Sent:       false,
@@ -334,13 +391,13 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 		}, nil
 	}
 
-	msgID, threadID, sendErr := s.mailer.SendMail(
+	msgID, threadID, sendErr := mailer.SendMail(
 		ctx,
 		target.ContactEmail,
 		target.Subject,
 		target.Body,
 		attachments,
-		"", "", "",
+		inReplyTo, references, threadIn,
 	)
 
 	// 9. Error handling for Gmail response
@@ -358,8 +415,23 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 			}, nil
 		}
 
+		quota := strings.Contains(errLower, "429") || strings.Contains(errLower, "quota") || strings.Contains(errLower, "ratelimit") ||
+			strings.Contains(errLower, "5.4.5") || strings.Contains(errLower, "limit exceeded")
+		auth := strings.Contains(errLower, "401") || strings.Contains(errLower, "unauthorized") || strings.Contains(errLower, "invalid_grant")
+
+		// With several accounts, one account's problem must not stop the others.
+		if route != nil && (quota || auth) {
+			reason := "Gmail sending limit reached for " + route.AccountEmail
+			if auth {
+				reason = "Sign-in expired for " + route.AccountEmail + ": reconnect it"
+			}
+			s.router.Failed(ctx, route.AccountID, reason)
+			_ = s.outreachStore.UpdateStatus(ctx, target.ID, model.OutreachStatusQueued, "", "", reason, nil)
+			return &SendResult{OutreachID: target.ID, Reason: reason}, nil
+		}
+
 		// 429 / Quota Exceeded -> Pause till next day
-		if strings.Contains(errLower, "429") || strings.Contains(errLower, "quota") || strings.Contains(errLower, "ratelimit") {
+		if quota {
 			nextDay := tomorrowMidnightIST(now)
 			s.Pause("Gmail quota exceeded (429), paused until tomorrow", &nextDay)
 			_ = s.outreachStore.UpdateStatus(ctx, target.ID, model.OutreachStatusQueued, "", "", "Gmail quota exceeded (429): paused until tomorrow", nil)
@@ -371,7 +443,7 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 		}
 
 		// 401 Unauthorized -> Pause + Prompt Reconnect
-		if strings.Contains(errLower, "401") || strings.Contains(errLower, "unauthorized") || strings.Contains(errLower, "invalid_grant") {
+		if auth {
 			s.Pause("Google authentication expired (401), please reconnect your account in settings", nil)
 			_ = s.outreachStore.UpdateStatus(ctx, target.ID, model.OutreachStatusQueued, "", "", "Google auth expired (401)", nil)
 			return &SendResult{
@@ -414,6 +486,12 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 		"thread_id", threadID,
 	)
 
+	if route != nil {
+		if err := s.router.Sent(ctx, target.ID, route, msgID); err != nil {
+			s.logger.Warn("failed to record sending account", "outreach_id", target.ID, "error", err)
+		}
+	}
+
 	// 11. Randomized gap delay (gap_min..gap_max minutes)
 	gapMin := settings.GapMinMinutes
 	if gapMin <= 0 {
@@ -439,6 +517,72 @@ func (s *Sender) SendNext(ctx context.Context, force bool) (*SendResult, error) 
 		Sent:         true,
 		GmailMessage: msgID,
 	}, nil
+}
+
+func capReached(sent, limit int, account string) *SendResult {
+	reason := fmt.Sprintf("daily send cap (%d/%d) reached for today", sent, limit)
+	if account != "" {
+		reason += " on " + account
+	}
+	return &SendResult{Skipped: true, Reason: reason}
+}
+
+// pick returns the email to send. With routing, queued emails that cannot be sent yet
+// (no account chosen, or the account is at its cap) do not block the ones behind them.
+func (s *Sender) pick(ctx context.Context, id string, dailyCap int) (model.Outreach, *Route, *SendResult, error) {
+	var none model.Outreach
+	var candidates []model.Outreach
+
+	if id != "" {
+		getter, ok := s.outreachStore.(outreachGetter)
+		if !ok {
+			return none, nil, nil, errors.New("sending a chosen email is not supported by this store")
+		}
+		o, err := getter.GetOutreachByID(ctx, id)
+		if err != nil {
+			return none, nil, nil, fmt.Errorf("failed to load outreach: %w", err)
+		}
+		if o == nil || (o.Status != model.OutreachStatusQueued && o.Status != model.OutreachStatusApproved) {
+			return none, nil, &SendResult{OutreachID: id, Skipped: true, Reason: "this email is not waiting to be sent"}, nil
+		}
+		candidates = []model.Outreach{*o}
+	} else {
+		limit := 1
+		if s.router != nil {
+			limit = 500
+		}
+		pending, err := s.outreachStore.GetPendingOutreachToSend(ctx, limit)
+		if err != nil {
+			return none, nil, nil, fmt.Errorf("failed to fetch pending outreach: %w", err)
+		}
+		candidates = pending
+	}
+
+	if len(candidates) == 0 {
+		return none, nil, &SendResult{Skipped: true, Reason: "no approved or queued outreach waiting in queue"}, nil
+	}
+	if s.router == nil {
+		return candidates[0], nil, nil, nil
+	}
+
+	var blocked *SendResult
+	for _, o := range candidates {
+		route, err := s.router.Route(ctx, o)
+		if err != nil {
+			blocked = &SendResult{OutreachID: o.ID, Skipped: true, Reason: err.Error()}
+			continue
+		}
+		if route.SentToday >= dailyCap {
+			blocked = capReached(route.SentToday, dailyCap, route.AccountEmail)
+			blocked.OutreachID = o.ID
+			if route.Close != nil {
+				route.Close()
+			}
+			continue
+		}
+		return o, route, nil, nil
+	}
+	return none, nil, blocked, nil
 }
 
 // IsWithinSendWindow checks if current time falls within configured window (e.g. "09:00-19:00 IST").

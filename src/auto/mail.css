@@ -1,0 +1,198 @@
+/* Accounts, account picker and replies. */
+
+.mail-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+
+.mail-stack p {
+  margin: 0.2rem 0;
+}
+
+.mail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line-1);
+  overflow-wrap: anywhere;
+}
+
+.mail-row-plain {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.mail-actions,
+.mail-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mail-filters > * {
+  flex: 1 1 220px;
+}
+
+.mail-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  justify-items: start;
+}
+
+.mail-form label {
+  display: grid;
+  gap: 0.3rem;
+  justify-self: stretch;
+}
+
+.mail-form .mail-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mail-form input,
+.mail-form textarea,
+.mail-filters input,
+.mail-filters select {
+  font: inherit;
+  color: var(--text-main);
+  background: var(--surface-0);
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+}
+
+.mail-form input[type='checkbox'] {
+  width: auto;
+}
+
+.mail-error {
+  color: #fca5a5;
+  font-size: 0.85rem;
+}
+
+.mail-warn {
+  color: #fbbf24;
+  font-size: 0.85rem;
+}
+
+.mail-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 85vh;
+  overflow: auto;
+  padding: 1.2rem;
+  color: var(--text-main);
+  background: var(--surface-1);
+  border: 1px solid #3b82f6;
+  border-radius: 14px;
+}
+
+.mail-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+.mail-options {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.8rem 0;
+}
+
+.mail-option {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line-1);
+  border-radius: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.mail-option.on {
+  border-color: #3b82f6;
+  background: #0b1224;
+}
+
+.mail-option input {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}
+
+.mail-option span {
+  display: grid;
+}
+
+.mail-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+.mail-stat {
+  display: grid;
+  gap: 0.2rem;
+  align-content: start;
+  padding: 0.8rem;
+  border: 1px solid var(--line-1);
+  border-radius: 10px;
+}
+
+.mail-stat strong {
+  font-size: 1.6rem;
+}
+
+.mail-conversation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.mail-snippet {
+  font-size: 0.88rem;
+}
+
+.mail-message {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line-1);
+  border-left: 4px solid #3b82f6;
+  border-radius: 8px;
+}
+
+.mail-message.reply {
+  border-left-color: #10b981;
+}
+
+.mail-message.auto {
+  border-left-color: #f59e0b;
+}
+
+.mail-message.bounce {
+  border-left-color: #ef4444;
+}
+
+.mail-message pre {
+  max-height: 340px;
+  overflow: auto;
+  margin: 0.4rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 0.88rem;
+}

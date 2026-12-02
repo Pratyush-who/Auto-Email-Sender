@@ -45,6 +45,7 @@ type Outreach struct {
 	ContactEmail string `json:"contact_email,omitempty"`
 	Company      string `json:"company,omitempty"`
 	Role         string `json:"role,omitempty"`
+	AccountEmail string `json:"account_email,omitempty"` // sending account, set by ListOutreach
 }
 
 // OutreachFilter specifies query criteria for listing outreach items.

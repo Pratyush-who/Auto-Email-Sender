@@ -6,6 +6,8 @@ import (
 
 	"emailauto-server/internal/config"
 	"emailauto-server/internal/gmail"
+	"emailauto-server/internal/hire"
+	"emailauto-server/internal/mailbox"
 	"emailauto-server/internal/sender"
 	"emailauto-server/internal/worker"
 
@@ -32,6 +34,8 @@ type RouterDependencies struct {
 	Poller        PollerController
 	GmailService  *gmail.GmailService
 	WorkerClient  *worker.Client
+	Hire          *hire.Handler    // optional: /api/hire routes
+	Mail          *mailbox.Handler // optional: multi-account mail routes
 }
 
 // SetupRouter initializes Chi router, middlewares, CORS, and registers all routes.
@@ -59,7 +63,9 @@ func SetupRouter(deps RouterDependencies) *chi.Mux {
 	r.Get("/health", healthHandler.ServeHTTP)
 
 	// Authentication Endpoints (/auth/google, /auth/callback, /auth/status, /auth/disconnect)
-	if deps.GmailService != nil {
+	if deps.Mail != nil {
+		r.Route("/auth", deps.Mail.AuthRoutes)
+	} else if deps.GmailService != nil {
 		authHandler := gmail.NewAuthHandler(deps.GmailService, deps.Config.FrontendURL)
 		r.Route("/auth", func(auth chi.Router) {
 			auth.Get("/google", authHandler.HandleGoogleAuth)
@@ -123,6 +129,16 @@ func SetupRouter(deps RouterDependencies) *chi.Mux {
 		api.Post("/orchestrator/run-now", orchestratorHandler.RunNow)
 		api.Get("/replies", orchestratorHandler.ListReplies)
 		api.Post("/poller/poll", orchestratorHandler.PollNow)
+
+		// Gmail accounts, batch sending and conversations
+		if deps.Mail != nil {
+			deps.Mail.Routes(api)
+		}
+
+		// Job applications (/hire)
+		if deps.Hire != nil {
+			deps.Hire.Routes(api)
+		}
 	})
 
 	// Base root ping

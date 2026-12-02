@@ -48,7 +48,28 @@ type PollReport struct {
 	BouncesDetected   int `json:"bounces_detected"`
 	Followup1Drafted  int `json:"followup1_drafted"`
 	Followup2Drafted  int `json:"followup2_drafted"`
+
+	AutoReplies int      `json:"auto_replies"`
+	Errors      []string `json:"errors,omitempty"`
 }
+
+// Syncer checks every connected mailbox for new mail.
+type Syncer interface {
+	Sync(ctx context.Context) (*model.SyncReport, error)
+}
+
+// State describes the current and last background check.
+type State struct {
+	Running    bool        `json:"running"`
+	LastRunAt  *time.Time  `json:"last_run_at"`
+	LastReport *PollReport `json:"last_report"`
+	LastError  string      `json:"last_error"`
+}
+
+const (
+	pollTimeout  = 20 * time.Minute
+	startupDelay = 30 * time.Second
+)
 
 // Poller runs periodic thread checks and generates follow-up drafts.
 type Poller struct {
@@ -61,6 +82,60 @@ type Poller struct {
 	settingsStore SettingsStore
 	threadChecker ThreadChecker
 	logger        *slog.Logger
+
+	syncer  Syncer
+	runMu   sync.Mutex // one poll cycle at a time
+	stateMu sync.Mutex
+	state   State
+}
+
+// WithSyncer replaces single-account thread checking with a sync of all mailboxes.
+func (p *Poller) WithSyncer(s Syncer) *Poller {
+	p.syncer = s
+	return p
+}
+
+// State returns the status of the current and last check.
+func (p *Poller) State() State {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.state
+}
+
+// RunAsync starts a check in the background. It returns false if one is already running.
+func (p *Poller) RunAsync() bool {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	if p.state.Running {
+		return false
+	}
+	p.state.Running = true
+	go p.runTracked()
+	return true
+}
+
+func (p *Poller) runTracked() {
+	ctx, cancel := context.WithTimeout(context.Background(), pollTimeout)
+	defer cancel()
+	report, err := p.PollOnce(ctx)
+
+	now := time.Now()
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	p.state = State{LastRunAt: &now, LastReport: report}
+	if err != nil {
+		p.state.LastError = err.Error()
+		p.logger.Error("error during thread poll cycle", "error", err)
+		return
+	}
+	p.logger.Info("poll cycle completed",
+		"threads_checked", report.ThreadsChecked,
+		"replies_recorded", report.RepliesRecorded,
+		"bounces", report.BouncesDetected,
+		"followup1_drafted", report.Followup1Drafted,
+		"followup2_drafted", report.Followup2Drafted,
+		"errors", report.Errors,
+	)
 }
 
 // NewPoller creates a new Poller instance.
@@ -99,6 +174,7 @@ func (p *Poller) Start() {
 	}
 	p.running = true
 	p.stopCh = make(chan struct{})
+	stop := p.stopCh
 	p.mu.Unlock()
 
 	p.logger.Info("starting 30-minute gmail thread poller", "interval", p.interval)
@@ -107,26 +183,21 @@ func (p *Poller) Start() {
 		ticker := time.NewTicker(p.interval)
 		defer ticker.Stop()
 
+		// Check soon after startup so restarts do not delay reply tracking by a full interval.
+		var startup <-chan time.Time
+		if p.syncer != nil {
+			startup = time.After(startupDelay)
+		}
+
 		for {
 			select {
-			case <-p.stopCh:
+			case <-stop:
 				p.logger.Info("gmail thread poller stopped")
 				return
+			case <-startup:
+				p.RunAsync()
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				report, err := p.PollOnce(ctx)
-				cancel()
-				if err != nil {
-					p.logger.Error("error during thread poll cycle", "error", err)
-				} else {
-					p.logger.Info("poll cycle completed",
-						"threads_checked", report.ThreadsChecked,
-						"replies_recorded", report.RepliesRecorded,
-						"bounces", report.BouncesDetected,
-						"followup1_drafted", report.Followup1Drafted,
-						"followup2_drafted", report.Followup2Drafted,
-					)
-				}
+				p.RunAsync()
 			}
 		}
 	}()
@@ -145,6 +216,8 @@ func (p *Poller) Stop() {
 
 // PollOnce executes a single thread check cycle and evaluates follow-up draft generation.
 func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
 	report := &PollReport{}
 
 	// Load settings
@@ -159,10 +232,27 @@ func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
 		settings = model.DefaultSettings()
 	}
 
-	// 1. Thread checking via Gmail
-	if p.threadChecker != nil && p.outreachStore != nil {
+	// 1. Check mail
+	if p.syncer != nil {
+		synced, err := p.syncer.Sync(ctx)
+		if err != nil {
+			return report, fmt.Errorf("mailbox sync failed: %w", err)
+		}
+		report.ThreadsChecked = synced.ThreadsChecked
+		report.RepliesRecorded = synced.Replies
+		report.BouncesDetected = synced.Bounces
+		report.AutoReplies = synced.AutoReplies
+		report.Errors = synced.Errors
+		// Without a complete picture of replies, a follow-up could go to someone who answered.
+		if synced.Accounts == 0 || len(synced.Errors) > 0 {
+			return report, nil
+		}
+	} else if p.threadChecker != nil && p.outreachStore != nil {
 		threadIDs, err := p.outreachStore.GetSentThreadIDs(ctx, 30)
-		if err == nil && len(threadIDs) > 0 {
+		if err != nil {
+			return report, fmt.Errorf("failed to list sent threads: %w", err)
+		}
+		if len(threadIDs) > 0 {
 			report.ThreadsChecked = len(threadIDs)
 			inbound, checkErr := p.threadChecker.CheckThreads(ctx, threadIDs)
 			if checkErr != nil {
@@ -219,7 +309,9 @@ func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
 		}
 
 		needingF1, err := p.outreachStore.GetSentOutreachNeedingFollowup1(ctx, f1Hours)
-		if err == nil {
+		if err != nil {
+			return report, fmt.Errorf("failed to find emails needing a follow-up: %w", err)
+		} else {
 			for _, o := range needingF1 {
 				// Max 2 follow-ups per contact ever
 				count, _ := p.outreachStore.CountFollowupsForContact(ctx, o.ContactID)
@@ -273,7 +365,9 @@ func (p *Poller) PollOnce(ctx context.Context) (*PollReport, error) {
 	// 3. Evaluate Follow-Up 2 Drafts (Final)
 	if p.outreachStore != nil {
 		needingF2, err := p.outreachStore.GetSentOutreachNeedingFollowup2(ctx, 24)
-		if err == nil {
+		if err != nil {
+			return report, fmt.Errorf("failed to find emails needing a final follow-up: %w", err)
+		} else {
 			for _, o := range needingF2 {
 				count, _ := p.outreachStore.CountFollowupsForContact(ctx, o.ContactID)
 				if count >= 2 {

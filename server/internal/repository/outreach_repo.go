@@ -140,7 +140,8 @@ func (r *OutreachRepository) ListOutreach(ctx context.Context, filter model.Outr
 		SELECT o.id, o.contact_id::text, COALESCE(o.post_id::text, ''), o.kind, o.subject, o.body, o.status,
 		       COALESCE(o.gmail_message_id, ''), COALESCE(o.gmail_thread_id, ''),
 		       o.scheduled_at, o.sent_at, COALESCE(o.error, ''), o.created_at, o.updated_at,
-		       c.email, c.company, COALESCE(p.role, '')
+		       c.email, c.company, COALESCE(p.role, ''),
+		       COALESCE((SELECT a.email FROM mail_accounts a WHERE a.id = o.account_id), '')
 		FROM outreach o
 		JOIN contacts c ON o.contact_id = c.id
 		LEFT JOIN posts p ON o.post_id = p.id
@@ -164,7 +165,7 @@ func (r *OutreachRepository) ListOutreach(ctx context.Context, filter model.Outr
 			&o.ID, &o.ContactID, &o.PostID, &o.Kind, &o.Subject, &o.Body, &o.Status,
 			&o.GmailMessageID, &o.GmailThreadID,
 			&o.ScheduledAt, &o.SentAt, &o.Error, &o.CreatedAt, &o.UpdatedAt,
-			&o.ContactEmail, &o.Company, &o.Role,
+			&o.ContactEmail, &o.Company, &o.Role, &o.AccountEmail,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan outreach row: %w", err)
 		}
@@ -183,7 +184,7 @@ func (r *OutreachRepository) CountSentToday(ctx context.Context) (int, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM outreach
-		WHERE status = 'sent' AND sent_at >= CURRENT_DATE
+		WHERE sent_at >= CURRENT_DATE
 	`
 	var count int
 	err := r.pool.QueryRow(ctx, query).Scan(&count)
@@ -230,8 +231,8 @@ func (r *OutreachRepository) HasSentToAddressOrCompanyWithinDays(ctx context.Con
 			SELECT 1 FROM outreach o
 			JOIN contacts c ON o.contact_id = c.id
 			WHERE (LOWER(c.email) = LOWER($1) OR (c.company != '' AND LOWER(c.company) = LOWER($2)))
-			  AND o.status = 'sent'
-			  AND o.sent_at >= NOW() - ($3 || ' days')::INTERVAL
+			  AND o.status IN ('sent', 'replied')
+			  AND o.sent_at >= NOW() - make_interval(days => $3)
 		)
 	`
 	var exists bool
@@ -369,7 +370,7 @@ func (r *OutreachRepository) GetSentThreadIDs(ctx context.Context, days int) ([]
 		WHERE gmail_thread_id IS NOT NULL
 		  AND gmail_thread_id != ''
 		  AND status IN ('sent', 'replied')
-		  AND sent_at >= NOW() - ($1 || ' days')::INTERVAL
+		  AND sent_at >= NOW() - make_interval(days => $1)
 	`
 
 	rows, err := r.pool.Query(ctx, query, days)
@@ -462,13 +463,28 @@ func (r *OutreachRepository) GetSentOutreachNeedingFollowup1(ctx context.Context
 		LEFT JOIN posts p ON o.post_id = p.id
 		WHERE o.kind = 'initial'
 		  AND o.status = 'sent'
-		  AND o.sent_at <= NOW() - ($1 || ' hours')::INTERVAL
+		  AND o.sent_at <= NOW() - make_interval(hours => $1)
 		  AND NOT EXISTS (
 		      SELECT 1 FROM outreach f
 		      WHERE f.contact_id = o.contact_id AND f.kind = 'followup1'
 		  )
 		  AND NOT EXISTS (
-		      SELECT 1 FROM replies r WHERE r.outreach_id = o.id
+		      SELECT 1 FROM replies r
+		      JOIN outreach prev ON r.outreach_id = prev.id
+		      WHERE prev.contact_id = o.contact_id
+		  )
+		  AND o.sent_at >= NOW() - INTERVAL '60 days'
+		  AND EXISTS (
+		      SELECT 1 FROM mail_accounts a
+		      WHERE a.id = o.account_id AND a.status = 'active' AND a.last_synced_at IS NOT NULL
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM outreach n
+		      WHERE n.contact_id = o.contact_id AND n.kind = o.kind AND n.sent_at > o.sent_at
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM outreach x
+		      WHERE x.contact_id = o.contact_id AND x.status IN ('replied', 'failed') AND x.sent_at IS NOT NULL
 		  )
 		ORDER BY o.sent_at ASC
 		LIMIT 50
@@ -516,7 +532,7 @@ func (r *OutreachRepository) GetSentOutreachNeedingFollowup2(ctx context.Context
 		LEFT JOIN posts p ON o.post_id = p.id
 		WHERE o.kind = 'followup1'
 		  AND o.status = 'sent'
-		  AND o.sent_at <= NOW() - ($1 || ' hours')::INTERVAL
+		  AND o.sent_at <= NOW() - make_interval(hours => $1)
 		  AND NOT EXISTS (
 		      SELECT 1 FROM outreach f
 		      WHERE f.contact_id = o.contact_id AND f.kind = 'followup2'
@@ -525,6 +541,19 @@ func (r *OutreachRepository) GetSentOutreachNeedingFollowup2(ctx context.Context
 		      SELECT 1 FROM replies r
 		      JOIN outreach prev ON r.outreach_id = prev.id
 		      WHERE prev.contact_id = o.contact_id
+		  )
+		  AND o.sent_at >= NOW() - INTERVAL '60 days'
+		  AND EXISTS (
+		      SELECT 1 FROM mail_accounts a
+		      WHERE a.id = o.account_id AND a.status = 'active' AND a.last_synced_at IS NOT NULL
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM outreach n
+		      WHERE n.contact_id = o.contact_id AND n.kind = o.kind AND n.sent_at > o.sent_at
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM outreach x
+		      WHERE x.contact_id = o.contact_id AND x.status IN ('replied', 'failed') AND x.sent_at IS NOT NULL
 		  )
 		ORDER BY o.sent_at ASC
 		LIMIT 50
