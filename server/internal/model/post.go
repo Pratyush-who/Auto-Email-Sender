@@ -2,6 +2,10 @@ package model
 
 import "time"
 
+// UnknownRole is stored when no job title could be read from a post. The composer then asks
+// the model to take the role from the post text.
+const UnknownRole = "Software Developer"
+
 // PostExtracted contains structured metadata extracted from a post.
 type PostExtracted struct {
 	Stipend             *float64       `json:"stipend,omitempty"`

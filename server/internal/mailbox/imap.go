@@ -271,6 +271,7 @@ func (c *imapClient) get(ctx context.Context, id string) (*gmail.RawMessage, err
 		if !ok {
 			return nil, ErrNotFound
 		}
+		c.found[id] = loc
 	}
 	if err := c.open(ctx, loc.folder); err != nil {
 		return nil, err
@@ -295,6 +296,45 @@ func (c *imapClient) get(ctx context.Context, id string) (*gmail.RawMessage, err
 		return msg, nil
 	}
 	return nil, ErrNotFound
+}
+
+// label adds a Gmail label to messages whose location is known, creating the label if needed.
+func (c *imapClient) label(ctx context.Context, ids []string, label string) error {
+	q, err := quote(label)
+	if err != nil {
+		return err
+	}
+	byFolder := map[string][]string{}
+	var folders []string
+	for _, id := range ids {
+		loc, ok := c.found[id]
+		if !ok {
+			continue
+		}
+		if _, seen := byFolder[loc.folder]; !seen {
+			folders = append(folders, loc.folder)
+		}
+		byFolder[loc.folder] = append(byFolder[loc.folder], loc.uid)
+	}
+	if len(folders) == 0 {
+		return nil
+	}
+	_, _ = c.command(ctx, "CREATE %s", q) // fails harmlessly when the label exists
+	for _, folder := range folders {
+		// STORE needs the folder opened read-write.
+		if _, err := c.command(ctx, "SELECT %s", folder); err != nil {
+			return err
+		}
+		c.selected = folder
+		uids := byFolder[folder]
+		for start := 0; start < len(uids); start += fetchChunk {
+			set := strings.Join(uids[start:min(start+fetchChunk, len(uids))], ",")
+			if _, err := c.command(ctx, "UID STORE %s +X-GM-LABELS.SILENT (%s)", set, q); err != nil {
+				return fmt.Errorf("could not apply label %s: %w", label, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (c *imapClient) close() error {

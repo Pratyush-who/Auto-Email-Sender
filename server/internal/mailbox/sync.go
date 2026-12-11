@@ -66,6 +66,9 @@ func (m *Manager) syncAccount(ctx context.Context, a Account, report *model.Sync
 	}
 	defer box.Close()
 
+	// Messages to label once processing is done.
+	var toLabel []string
+
 	// Emails sent over SMTP have no Gmail thread yet: look it up by Message-ID.
 	lookups := 0
 	for i := range refs {
@@ -80,6 +83,7 @@ func (m *Manager) syncAccount(ctx context.Context, a Account, report *model.Sync
 		}
 		if len(found) > 0 {
 			r.MessageID, r.ThreadID = found[0].ID, found[0].ThreadID
+			toLabel = append(toLabel, found[0].ID)
 			if err := m.store.SetThread(ctx, r.OutreachID, r.MessageID, r.ThreadID); err != nil {
 				return err
 			}
@@ -144,7 +148,11 @@ func (m *Manager) syncAccount(ctx context.Context, a Account, report *model.Sync
 	for _, id := range wanted {
 		raw, err := box.Get(ctx, id)
 		if err == nil {
-			err = m.record(ctx, a, matcher, known, raw.ID, raw.ThreadID, raw.Raw, raw.ReceivedAt, report)
+			var inserted bool
+			inserted, err = m.record(ctx, a, matcher, known, raw.ID, raw.ThreadID, raw.Raw, raw.ReceivedAt, report)
+			if inserted {
+				toLabel = append(toLabel, raw.ID)
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -156,21 +164,39 @@ func (m *Manager) syncAccount(ctx context.Context, a Account, report *model.Sync
 			}
 		}
 	}
+	m.applyLabel(ctx, a, box, toLabel, report)
 	if firstErr != nil {
 		return fmt.Errorf("%d of %d messages could not be processed: %w", failed, len(wanted), firstErr)
 	}
 	return nil
 }
 
+// applyLabel puts the configured Gmail label on new tracked mail. A failure is reported but
+// does not fail the sync.
+func (m *Manager) applyLabel(ctx context.Context, a Account, box Mailbox, ids []string, report *model.SyncReport) {
+	if len(ids) == 0 {
+		return
+	}
+	label := m.loadPrefs(ctx).Label
+	l, ok := box.(labeler)
+	if label == "" || !ok {
+		return
+	}
+	if err := l.Label(ctx, ids, label); err != nil {
+		report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", a.Email, err))
+		m.logger.Warn("could not label messages", "account", a.Email, "label", label, "error", err)
+	}
+}
+
 func (m *Manager) record(ctx context.Context, a Account, matcher *Matcher, known map[string]bool,
-	id, threadID string, raw []byte, receivedAt time.Time, report *model.SyncReport) error {
+	id, threadID string, raw []byte, receivedAt time.Time, report *model.SyncReport) (bool, error) {
 	p, err := Parse(raw)
 	if err != nil {
 		m.logger.Warn("skipping unreadable message", "account", a.Email, "message_id", id, "error", err)
-		return nil
+		return false, nil
 	}
 	if p.RFCMessageID != "" && known[p.RFCMessageID] {
-		return nil // already stored under another ID
+		return false, nil // already stored under another ID
 	}
 	if receivedAt.IsZero() {
 		receivedAt = time.Now().UTC()
@@ -178,14 +204,14 @@ func (m *Manager) record(ctx context.Context, a Account, matcher *Matcher, known
 	kind := Classify(p, a.Email)
 	ref, ok := matcher.Match(p, threadID, kind, receivedAt.Unix())
 	if !ok {
-		return nil
+		return false, nil
 	}
 	inserted, err := m.store.RecordMessage(ctx, StoredMessage{
 		AccountID: a.ID, OutreachID: ref.OutreachID, MessageID: id, ThreadID: threadID, RFCMessageID: p.RFCMessageID,
 		Kind: kind, From: p.From, ReplyTo: p.ReplyTo, To: p.To, Subject: p.Subject, Body: p.Body, ReceivedAt: receivedAt,
 	})
 	if err != nil || !inserted {
-		return err
+		return false, err
 	}
 	switch kind {
 	case KindReply:
@@ -195,5 +221,5 @@ func (m *Manager) record(ctx context.Context, a Account, matcher *Matcher, known
 	case KindAuto:
 		report.AutoReplies++
 	}
-	return nil
+	return true, nil
 }

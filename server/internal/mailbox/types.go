@@ -60,6 +60,19 @@ type Mailbox interface {
 	Close() error
 }
 
+// Prefs are the user's mail options, read from settings before each send or sync.
+type Prefs struct {
+	Cc         []string
+	Bcc        []string
+	ReplyToTag string // "jobs" -> Reply-To: local+jobs@domain
+	Label      string // Gmail label for tracked mail; empty = off
+}
+
+// labeler is implemented by mailboxes that can put Gmail labels on messages.
+type labeler interface {
+	Label(ctx context.Context, ids []string, label string) error
+}
+
 // SentRef is an email this system sent, used to recognise related mail.
 type SentRef struct {
 	OutreachID   string

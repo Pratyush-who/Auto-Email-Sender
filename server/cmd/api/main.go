@@ -160,6 +160,13 @@ func main() {
 			EncryptionKey: cfg.EncryptionKey,
 			Logger:        logger,
 		})
+		mailManager.WithPrefs(func(ctx context.Context) (mailbox.Prefs, error) {
+			st, err := settingsRepo.Get(ctx)
+			if err != nil {
+				return mailbox.Prefs{}, err
+			}
+			return mailbox.Prefs{Cc: st.DefaultCc, Bcc: st.DefaultBcc, ReplyToTag: st.ReplyToTag, Label: st.GmailLabel}, nil
+		})
 		senderService.WithRouter(mailManager)
 		pollerService.WithSyncer(mailManager)
 	}

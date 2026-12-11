@@ -7,6 +7,8 @@ import AccountPicker from './AccountPicker.jsx'
 import AccountsPanel from './AccountsPanel.jsx'
 import RepliesTab from './RepliesTab.jsx'
 
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+
 const ASCII_LOGO = `
  ███████╗███╗   ███╗ █████╗ ██╗██╗      █████╗ ██╗   ██╗████████╗ ██████╗ 
  ██╔════╝████╗ ████║██╔══██╗██║██║     ██╔══██╗██║   ██║╚══██╔══╝██╔═══██╗
@@ -658,7 +660,7 @@ export default function AutoPage() {
       const updated = { ...profile, resume_path: '', resume_text: '' }
       const res = await api.saveProfile(updated)
       setProfile(res || updated)
-      showToast('✓ Resume removed. Future emails will not attach a PDF (live link dub.sh/pratyush is used).')
+      showToast('✓ Resume removed. Future emails will not attach a PDF.')
     } catch (err) {
       showToast(`Failed to remove resume: ${err.message}`)
     }
@@ -686,7 +688,8 @@ export default function AutoPage() {
   const handleSaveSettings = async (e) => {
     e.preventDefault()
     try {
-      await api.saveSettings(settings)
+      const saved = await api.saveSettings(settings)
+      if (saved) setSettings(saved)
       await api.saveProfile(profile)
       showToast('Settings & candidate profile saved successfully!')
     } catch (err) {
@@ -1469,7 +1472,7 @@ export default function AutoPage() {
                 </span>
               </div>
               <a
-                href="http://localhost:8080/auth/google"
+                href={`${API_BASE}/auth/google`}
                 className="btn"
                 style={{
                   background: '#ef4444',
@@ -1816,7 +1819,7 @@ export default function AutoPage() {
                 </span>
               </div>
               <a
-                href="http://localhost:8080/auth/google"
+                href={`${API_BASE}/auth/google`}
                 className="btn"
                 style={{
                   background: '#ef4444',
@@ -2274,6 +2277,25 @@ export default function AutoPage() {
           <section className="card">
             <h2>Candidate Profile & Resume (LLM Context)</h2>
             <label>
+              Full name (used in the intro and subject line)
+              <input
+                value={profile.full_name || ''}
+                onChange={(e) => setProfile({ ...profile, full_name: e.target.value })}
+                placeholder="Your full name"
+                maxLength={200}
+              />
+            </label>
+            <label>
+              Email signature (added exactly as written to the end of every email)
+              <textarea
+                rows="5"
+                value={profile.signature || ''}
+                onChange={(e) => setProfile({ ...profile, signature: e.target.value })}
+                placeholder={'Thanks for your time.\n– Your Name\nPhone\nGitHub: github.com/you\nLinkedIn: linkedin.com/in/you\nResume: link'}
+                maxLength={2000}
+              />
+            </label>
+            <label>
               Professional summary (for prompt personalization)
               <textarea
                 rows="3"
@@ -2336,10 +2358,86 @@ export default function AutoPage() {
                 </div>
               ) : (
                 <p className="muted" style={{ fontSize: '0.82rem', marginTop: '0.5rem', color: '#a1a1aa' }}>
-                  ℹ️ No PDF file currently attached. Your emails will include your live portfolio/resume link (<code>dub.sh/pratyush</code>) cleanly in the email signature without attaching a physical file.
+                  ℹ️ No PDF file currently attached. Emails are sent without an attachment, so put a resume link in your email signature above if you want recruiters to see one.
                 </p>
               )}
             </div>
+          </section>
+
+          {/* Email Options: BCC, Reply-To alias, Gmail label */}
+          <section className="card">
+            <h2>Email Options</h2>
+            <p className="muted" style={{ fontSize: '0.82rem', marginTop: 0 }}>
+              Applied to every email the app sends: first outreach, follow-ups and replies from the Replies tab.
+            </p>
+            <div className="grid-2">
+              <label>
+                Default CC (comma-separated, up to 5, visible to recipients)
+                <input
+                  value={settings.default_cc ? settings.default_cc.join(', ') : ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      default_cc: e.target.value ? e.target.value.split(',').map((s) => s.trim()) : null,
+                    })
+                  }
+                  placeholder="mentor@example.com"
+                />
+              </label>
+
+              <label>
+                Default BCC (comma-separated, up to 5, hidden)
+                <input
+                  value={settings.default_bcc ? settings.default_bcc.join(', ') : ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      default_bcc: e.target.value ? e.target.value.split(',').map((s) => s.trim()) : null,
+                    })
+                  }
+                  placeholder="me.archive@gmail.com"
+                />
+              </label>
+
+              <label>
+                Reply-To tag (+alias)
+                <input
+                  value={settings.reply_to_tag ?? ''}
+                  onChange={(e) => setSettings({ ...settings, reply_to_tag: e.target.value.trim() })}
+                  placeholder="jobs"
+                  maxLength={32}
+                />
+              </label>
+
+              <label>
+                Gmail label for tracked mail
+                <input
+                  value={settings.gmail_label ?? ''}
+                  onChange={(e) => setSettings({ ...settings, gmail_label: e.target.value })}
+                  placeholder="Job Hunt"
+                  maxLength={100}
+                />
+              </label>
+            </div>
+            <ul className="muted" style={{ fontSize: '0.8rem', margin: '0.6rem 0 0', paddingLeft: '1.1rem', lineHeight: 1.6 }}>
+              <li>
+                CC addresses are shown to the recruiter and get their reply-all answers. BCC addresses are hidden. An address in both lists is only CC&apos;d.
+              </li>
+              <li>
+                {settings.reply_to_tag
+                  ? <>Replies go to {(mailData?.accounts || []).filter((a) => a.status !== 'disconnected').map((a) => {
+                      const [local, domain] = a.email.split('@')
+                      return `${local.split('+')[0]}+${settings.reply_to_tag.replace(/^\+/, '')}@${domain}`
+                    }).join(', ') || `yourname+${settings.reply_to_tag.replace(/^\+/, '')}@gmail.com`}. Emails are still sent from your normal address.</>
+                  : 'Reply-To is off: replies go to the address that sent the email.'}
+              </li>
+              <li>
+                The label goes on replies, bounces and sent emails the app tracks, each time it checks mail. It works for app-password accounts only; Google sign-in accounts are skipped.
+              </li>
+              <li>
+                Gmail filters and forwarding can&apos;t be changed from here. For a filter that catches everything, create one in Gmail for <code>to:yourname+{settings.reply_to_tag || 'jobs'}@gmail.com</code>.
+              </li>
+            </ul>
           </section>
 
           {/* Filters & Configuration */}

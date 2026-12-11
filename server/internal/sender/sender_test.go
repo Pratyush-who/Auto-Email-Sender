@@ -196,7 +196,7 @@ func TestSender_SuccessfulSendWithAttachment(t *testing.T) {
 
 	profileStore := &mockProfileStore{
 		profile: &model.Profile{
-			ResumePath: "uploads/resume_pratyush.pdf",
+			ResumePath: "uploads/resume_candidate.pdf",
 		},
 	}
 	settingsStore := &mockSettingsStore{
@@ -230,7 +230,7 @@ func TestSender_SuccessfulSendWithAttachment(t *testing.T) {
 	if len(mailer.lastAttachments) != 1 {
 		t.Fatalf("expected 1 resume attachment, got %d", len(mailer.lastAttachments))
 	}
-	if mailer.lastAttachments[0].Filename != "resume_pratyush.pdf" {
+	if mailer.lastAttachments[0].Filename != "resume_candidate.pdf" {
 		t.Errorf("unexpected attachment filename: %s", mailer.lastAttachments[0].Filename)
 	}
 	if store.statusUpdates["outreach_valid"] != model.OutreachStatusSent {

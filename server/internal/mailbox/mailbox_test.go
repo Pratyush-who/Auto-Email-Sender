@@ -114,13 +114,13 @@ func TestReplyTarget(t *testing.T) {
 }
 
 func TestBuildMessageRejectsHeaderInjection(t *testing.T) {
-	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test", "Hi\r\nBcc: x@y.test", "b", nil, "", ""); err == nil {
+	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test", "Hi\r\nBcc: x@y.test", "b", nil, "", "", gmail.Extras{}); err == nil {
 		t.Fatal("expected subject injection to fail")
 	}
-	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test\r\nBcc: x@y.test", "Hi", "b", nil, "", ""); err == nil {
+	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test\r\nBcc: x@y.test", "Hi", "b", nil, "", "", gmail.Extras{}); err == nil {
 		t.Fatal("expected recipient injection to fail")
 	}
-	out, to, id, err := buildMessage("me@gmail.test", "<a@b.test>", "Héllo", "body", nil, "<p@x>", "<p@x>")
+	out, to, id, err := buildMessage("me@gmail.test", "<a@b.test>", "Héllo", "body", nil, "<p@x>", "<p@x>", gmail.Extras{})
 	if err != nil || to != "a@b.test" || !strings.HasSuffix(id, "@gmail.test>") {
 		t.Fatal(to, id, err)
 	}
