@@ -25,7 +25,14 @@ var roleFiller = map[string]bool{
 	"female": true, "male": true, "paid": true, "unpaid": true, "remote": true, "virtual": true,
 	"new": true, "talented": true, "passionate": true, "fresher": true, "freshers": true,
 	"multiple": true, "our": true, "a": true, "an": true, "the": true, "two": true, "three": true,
-	"four": true, "five": true, "enthusiastic": true, "motivated": true,
+	"four": true, "five": true, "enthusiastic": true, "motivated": true, "role": true, "job": true,
+	"position": true, "opening": true, "designation": true, "for": true, "hiring": true,
+}
+
+// Words that show a match is part of a sentence, not a job title.
+var roleSentenceWords = map[string]bool{
+	"looking": true, "seeking": true, "for": true, "we": true, "our": true, "is": true, "are": true,
+	"to": true, "with": true, "who": true, "you": true, "your": true, "join": true,
 }
 
 // Words that show the match is a heading, not a title ("Internship Opportunities", "Big hiring alert").
@@ -61,8 +68,13 @@ func DetectRole(text string) string {
 func cleanRole(raw string) string {
 	raw = strings.TrimFunc(raw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	words := strings.Fields(spacesRe.ReplaceAllString(raw, " "))
-	for len(words) > 0 && roleFiller[strings.ToLower(words[0])] {
+	for len(words) > 0 && (roleFiller[strings.ToLower(words[0])] || isNumber(words[0])) {
 		words = words[1:]
+	}
+	for _, w := range words {
+		if roleSentenceWords[strings.ToLower(w)] {
+			return ""
+		}
 	}
 	// A label match can run past the title ("Data Analyst Location"): stop at the last role word.
 	last := -1
@@ -111,4 +123,17 @@ func roleCase(w string) string {
 		}
 	}
 	return strings.Join(parts, "/")
+}
+
+func isNumber(w string) bool {
+	w = strings.Trim(w, "()+#.")
+	if w == "" {
+		return false
+	}
+	for _, r := range w {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

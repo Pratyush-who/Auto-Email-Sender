@@ -99,4 +99,7 @@ type StoredMessage struct {
 	Subject      string    `json:"subject"`
 	Body         string    `json:"body"`
 	ReceivedAt   time.Time `json:"received_at"`
+	// Warning is set when a reply asks for money or ID documents. It is written to the
+	// outreach and the contact, not stored on the message.
+	Warning string `json:"warning,omitempty"`
 }

@@ -163,15 +163,7 @@ func ExtractPostWithRegex(postText string) *PostExtractionResult {
 		workMode = "onsite"
 	}
 
-	// Assume paid unless explicitly marked unpaid (even if stipend is not mentioned)
-	paidStatus := "paid"
-	unpaidIndicators := []string{"unpaid", "no stipend", "without pay", "zero stipend", "for exposure", "volunteer"}
-	for _, ind := range unpaidIndicators {
-		if strings.Contains(lowerText, ind) {
-			paidStatus = "unpaid"
-			break
-		}
-	}
+	paidStatus := DetectPay(postText)
 
 	// Read the job title from the post, then fall back to known titles
 	role := DetectRole(postText)
@@ -297,13 +289,8 @@ func (e *PostExtractor) ExtractPost(ctx context.Context, postText string) (*Post
 		result.ApplyViaEmail = true
 	}
 
-	lowerText := strings.ToLower(postText)
-	unpaidIndicators := []string{"unpaid", "no stipend", "for exposure", "exposure", "for experience", "volunteer"}
-	for _, ind := range unpaidIndicators {
-		if strings.Contains(lowerText, ind) {
-			result.PaidStatus = "unpaid"
-			break
-		}
+	if DetectPay(postText) == PayUnpaid {
+		result.PaidStatus = PayUnpaid
 	}
 
 	return &result, nil

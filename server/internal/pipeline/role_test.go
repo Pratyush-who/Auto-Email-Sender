@@ -25,6 +25,9 @@ func TestDetectRole(t *testing.T) {
 		"🚀 We’re Hiring at Growth Nova AI | Internship Opportunities":                 "",
 		"WE'RE HIRING! | HIGH-PRIORITY INTERNSHIP OPPORTUNITIES The GAO Group":        "",
 		"📢 We're Hiring - Erasmus+ Internship Opportunities at SkyHarvest!":           "",
+		"We're hiring 4 ML Interns for our lab":                                       "ML Intern",
+		"Hiring | Role: AI/ML Intern | Remote":                                        "AI/ML Intern",
+		"Hiring Manager looking for talented intern for our team":                     "",
 		"Looking for a great teammate. DM me.":                                        "",
 	}
 	for in, want := range cases {

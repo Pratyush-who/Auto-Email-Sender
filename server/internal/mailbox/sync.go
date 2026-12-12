@@ -1,6 +1,8 @@
 package mailbox
 
 import (
+	"emailauto-server/internal/pipeline"
+
 	"context"
 	"fmt"
 	"strings"
@@ -206,9 +208,14 @@ func (m *Manager) record(ctx context.Context, a Account, matcher *Matcher, known
 	if !ok {
 		return false, nil
 	}
+	var warning string
+	if kind == KindReply {
+		warning = pipeline.PaymentRequest(p.Body)
+	}
 	inserted, err := m.store.RecordMessage(ctx, StoredMessage{
 		AccountID: a.ID, OutreachID: ref.OutreachID, MessageID: id, ThreadID: threadID, RFCMessageID: p.RFCMessageID,
 		Kind: kind, From: p.From, ReplyTo: p.ReplyTo, To: p.To, Subject: p.Subject, Body: p.Body, ReceivedAt: receivedAt,
+		Warning: warning,
 	})
 	if err != nil || !inserted {
 		return false, err

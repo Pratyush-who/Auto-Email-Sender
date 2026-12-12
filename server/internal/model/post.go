@@ -22,7 +22,25 @@ type PostExtracted struct {
 	IsSuspicious        bool           `json:"is_suspicious,omitempty"`
 	SuspicionReason     string         `json:"suspicion_reason,omitempty"`
 	RedFlags            []string       `json:"red_flags,omitempty"`
+	AuthorHeadline      string         `json:"author_headline,omitempty"`
+	AuthorURL           string         `json:"author_url,omitempty"`
+	AuthorVerified      bool           `json:"author_verified,omitempty"`
+	Quality             *PostQuality   `json:"quality,omitempty"`
 	Raw                 map[string]any `json:"raw,omitempty"`
+}
+
+// PostQuality is the result of the fake-post check: reasons the post looks fake (Hard skips it),
+// weaker warning signs (Minus) and signs of a real opening (Plus). Points is added to the trust
+// score.
+type PostQuality struct {
+	Hard   []string `json:"hard,omitempty"`
+	Minus  []string `json:"minus,omitempty"`
+	Plus   []string `json:"plus,omitempty"`
+	Points int      `json:"points"`
+	// PersonalEmailOK is true when a Gmail-style address fits the post (founder, name match,
+	// no company website). PersonalEmailNote says why.
+	PersonalEmailOK   bool   `json:"personal_email_ok,omitempty"`
+	PersonalEmailNote string `json:"personal_email_note,omitempty"`
 }
 
 // Post represents an opportunity or job post found by scraper/worker.

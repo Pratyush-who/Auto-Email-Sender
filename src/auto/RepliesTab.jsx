@@ -195,6 +195,9 @@ export default function RepliesTab({ notify, onSynced }) {
                   {c.contact_email}{c.company ? ` · ${c.company}` : ''} · via {c.account_email} · {c.emails_sent} sent · {new Date(c.last_at).toLocaleString()}
                   {c.unread > 0 ? ` · ${c.unread} unread` : ''}
                 </span>
+                {c.warning && (
+                  <span className="mail-error" role="alert">⚠️ {c.warning}. Real employers don't charge candidates: don't pay or send documents.</span>
+                )}
                 {c.snippet && open !== key && <span className="mail-snippet">{c.snippet}</span>}
               </button>
 

@@ -91,6 +91,11 @@ func main() {
 		settingsStore = settingsRepo
 		postRepo = repository.NewPostRepository(db.Pool)
 		postStore = postRepo
+		if n, err := postRepo.FailInterruptedRuns(ctx); err != nil {
+			logger.Warn("could not close interrupted runs", "error", err)
+		} else if n > 0 {
+			logger.Info("marked runs interrupted by a restart as failed", "count", n)
+		}
 		contactRepo = repository.NewContactRepository(db.Pool)
 		outreachRepo = repository.NewOutreachRepository(db.Pool)
 		replyRepo = repository.NewReplyRepository(db.Pool)

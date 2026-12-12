@@ -23,7 +23,7 @@ type Settings struct {
 	MaxExperienceYears *float64 `json:"max_experience_years"` // null = disabled
 	IncludeKeywords    []string `json:"include_keywords"`     // null/empty = disabled
 	ExcludeKeywords    []string `json:"exclude_keywords"`     // null/empty = disabled
-	SkipUnpaid         bool     `json:"skip_unpaid"`          // default true
+	SkipUnpaid         bool     `json:"skip_unpaid"`          // always true: Validate forces it
 	SkipUnknownPaid    bool     `json:"skip_unknown_paid"`    // default false
 	TrustThreshold     int      `json:"trust_threshold"`      // default 40
 	DailyCap           int      `json:"daily_cap"`            // default 30
@@ -70,6 +70,9 @@ func DefaultSettings() Settings {
 // Validate checks settings values and returns a map of field -> error message.
 func (s *Settings) Validate() map[string]string {
 	errs := make(map[string]string)
+
+	// Unpaid posts are always skipped.
+	s.SkipUnpaid = true
 
 	if s.MinStipend != nil && *s.MinStipend < 0 {
 		errs["min_stipend"] = "min_stipend cannot be negative"

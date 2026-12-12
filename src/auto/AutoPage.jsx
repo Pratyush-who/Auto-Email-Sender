@@ -42,6 +42,33 @@ function parsePostedAgeMinutes(postedAt) {
   return Number.MAX_SAFE_INTEGER
 }
 
+// The server stores "Software Developer" when it could not read a job title from the post.
+const UNKNOWN_ROLE = 'Software Developer'
+const roleLabel = (role) => (role && role !== UNKNOWN_ROLE ? role : '')
+
+const PERSONAL_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.in', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'proton.me', 'protonmail.com', 'rediffmail.com'])
+
+// Company to show: the saved name, else the email domain (not for personal mail providers).
+const companyLabel = (company, email) => {
+  if (company && company !== UNKNOWN_ROLE) return company
+  const domain = ((email || '').split('@')[1] || '').toLowerCase()
+  return PERSONAL_DOMAINS.has(domain) ? '' : domain
+}
+
+// LinkedIn shows post age at scrape time ("8m", "3h", "2d"). Turn it into an age from now.
+const AGE_UNITS = { m: 60e3, min: 60e3, mins: 60e3, h: 3600e3, hr: 3600e3, hrs: 3600e3, d: 86400e3, w: 604800e3, wk: 604800e3, mo: 2592e6, yr: 31536e6 }
+const postedAgo = (postedAt, foundAt) => {
+  const m = /^(\d+)\s*([a-z]+)$/i.exec(postedAt || '')
+  if (!m || !foundAt) return postedAt ? `${postedAt} before scrape` : ''
+  const unit = AGE_UNITS[m[2].toLowerCase().replace(/s$/, '')] || AGE_UNITS[m[2].toLowerCase()]
+  if (!unit) return ''
+  const ageMs = Date.now() - (new Date(foundAt).getTime() - Number(m[1]) * unit)
+  const mins = Math.max(1, Math.round(ageMs / 60e3))
+  if (mins < 60) return `${mins}m ago`
+  if (mins < 48 * 60) return `${Math.round(mins / 60)}h ago`
+  return `${Math.round(mins / 1440)}d ago`
+}
+
 export default function AutoPage() {
   const [activeTab, setActiveTab] = useState('posts') // posts | drafts | queue | sent | replies | history | settings
 
@@ -1273,11 +1300,13 @@ export default function AutoPage() {
                     <div>
                       <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
                         <span className="muted" style={{ fontSize: '0.82rem', marginRight: '0.45rem' }}>#{postIdx + 1}</span>
-                        {post.role || 'Software Developer'}
+                        {roleLabel(post.role) || <span className="muted" style={{ fontWeight: 500 }}>Role not stated</span>}
                       </h3>
                       <p className="muted" style={{ fontSize: '0.88rem' }} title={`Scraped at ${new Date(post.found_at).toLocaleString()}`}>
-                        <strong>{post.company || 'Company'}</strong> • posted by {post.author}
-                        {post.extracted?.posted_at ? ` • 🕒 Posted ${post.extracted.posted_at} ago` : ''}
+                        {companyLabel(post.company, post.extracted?.emails?.[0]) && <><strong>{companyLabel(post.company, post.extracted?.emails?.[0])}</strong> • </>}posted by {post.author}
+                        {post.extracted?.author_verified ? ' ✔' : ''}
+                        {post.extracted?.author_headline ? ` (${post.extracted.author_headline})` : ''}
+                        {post.extracted?.posted_at ? ` • 🕒 Posted ~${postedAgo(post.extracted.posted_at, post.found_at)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -1291,10 +1320,12 @@ export default function AutoPage() {
                         ✓ Mail Already Sent ({new Date(prevSent.sent_at || prevSent.updated_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })})
                       </span>
                     )}
-                    <span className={`tag tag-${post.paid_status || 'unknown'}`}>
-                      {(post.paid_status || 'UNKNOWN').toUpperCase()}
+                    <span className={`tag tag-${post.paid_status || 'unknown'}`} title="Pay, as read from the post">
+                      {!post.paid_status || post.paid_status === 'unknown' ? 'PAY NOT STATED' : post.paid_status.toUpperCase()}
                     </span>
-                    <span className="tag tag-remote">{(post.work_mode || 'UNKNOWN').toUpperCase()}</span>
+                    {post.work_mode && post.work_mode !== 'unknown' && (
+                      <span className="tag tag-remote">{post.work_mode.toUpperCase()}</span>
+                    )}
                     {post.extracted?.is_suspicious || (post.skip_reason && post.skip_reason.includes('SPAM')) ? (
                       <span className="tag tag-bounce">⚠️ FAKE / SPAM FLAGGED</span>
                     ) : prevSent ? null : post.status === 'skipped' ? (
@@ -1308,6 +1339,21 @@ export default function AutoPage() {
                 {(post.extracted?.is_suspicious || (post.skip_reason && post.skip_reason.includes('SPAM'))) && (
                   <div className="spam-warning-box">
                     <strong>⚠️ Potential Spam or Fake Job Flagged:</strong> {post.extracted?.suspicion_reason || post.skip_reason}
+                  </div>
+                )}
+                {(post.extracted?.quality?.plus?.length > 0 || post.extracted?.quality?.minus?.length > 0 || post.extracted?.quality?.personal_email_note) && (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', margin: '0.4rem 0 0 0', fontSize: '0.76rem' }} title="Fake-post check: points added to the trust score">
+                    {(post.extracted.quality.plus || []).map(r => (
+                      <span key={r} style={{ color: '#4ade80', border: '1px solid rgba(74, 222, 128, 0.35)', borderRadius: 6, padding: '0.05rem 0.4rem' }}>+ {r}</span>
+                    ))}
+                    {(post.extracted.quality.minus || []).map(r => (
+                      <span key={r} style={{ color: '#f87171', border: '1px solid rgba(248, 113, 113, 0.35)', borderRadius: 6, padding: '0.05rem 0.4rem' }}>− {r}</span>
+                    ))}
+                    {post.extracted.quality.personal_email_note && (
+                      <span style={{ color: post.extracted.quality.personal_email_ok ? '#a1a1aa' : '#f87171', border: '1px solid #3f3f46', borderRadius: 6, padding: '0.05rem 0.4rem' }}>
+                        ✉ {post.extracted.quality.personal_email_note}
+                      </span>
+                    )}
                   </div>
                 )}
                 {post.text && (
@@ -1331,7 +1377,7 @@ export default function AutoPage() {
                 )}
 
                 <div style={{ display: 'flex', gap: '1rem', fontSize: '0.85rem', flexWrap: 'wrap', alignItems: 'center' }} className="muted">
-                  <span>Location: <strong>{post.location || 'Not specified'}</strong></span>
+                  {post.location && <span>Location: <strong>{post.location}</strong></span>}
                   {post.extracted?.stipend ? (
                     <span>Stipend: <strong>₹{post.extracted.stipend.toLocaleString()}/mo</strong></span>
                   ) : null}
@@ -1367,6 +1413,26 @@ export default function AutoPage() {
                       const existingByEmail = !existingDraft && postEmail
                         ? outreachList.find((o) => o.contact_email?.toLowerCase()?.trim() === postEmail && o.status !== 'failed' && o.status !== 'skipped')
                         : null
+                      if (existingDraft && ['sent', 'replied'].includes(existingDraft.status)) {
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ fontSize: '0.78rem', padding: '0.25rem 0.7rem', color: '#fcd34d', borderColor: '#f59e0b', background: 'rgba(245, 158, 11, 0.1)', fontWeight: 600, whiteSpace: 'nowrap' }}
+                            onClick={() => setActiveTab(existingDraft.status === 'replied' ? 'replies' : 'sent')}
+                            title="Already emailed. Click to see it."
+                          >
+                            {existingDraft.status === 'replied' ? '✓ Replied ↗' : '✓ Emailed ↗'}
+                          </button>
+                        )
+                      }
+                      if (existingDraft && ['approved', 'queued'].includes(existingDraft.status)) {
+                        return (
+                          <button type="button" className="btn btn-ghost" style={{ fontSize: '0.78rem', padding: '0.25rem 0.7rem', whiteSpace: 'nowrap' }} onClick={() => setActiveTab('queue')}>
+                            ⏳ In send queue ↗
+                          </button>
+                        )
+                      }
                       if (existingDraft) {
                         return (
                           <button
@@ -1380,6 +1446,7 @@ export default function AutoPage() {
                               background: 'rgba(34, 197, 94, 0.12)',
                               cursor: 'pointer',
                               fontWeight: 600,
+                              whiteSpace: 'nowrap',
                             }}
                             onClick={() => setActiveTab('drafts')}
                             title="Draft created! Click to view in Drafts & Approvals"
@@ -1771,7 +1838,7 @@ export default function AutoPage() {
                     <div className="item-card-header">
                       <div>
                         <h4 style={{ margin: 0, fontSize: '0.96rem' }}>
-                          {p.role || 'Software Developer'} • {p.company || p.author}
+                          {[roleLabel(p.role), companyLabel(p.company, email) || p.author].filter(Boolean).join(' • ')}
                         </h4>
                         <p className="muted" style={{ fontSize: '0.82rem', margin: '0.2rem 0 0 0' }}>
                           ✉ <strong>{email}</strong> • Previously sent: <strong>{new Date(prev.sent_at || prev.updated_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</strong>
@@ -1988,7 +2055,7 @@ export default function AutoPage() {
                 const oldestTime = new Date(
                   oldestItem.sent_at || oldestItem.updated_at || oldestItem.created_at
                 ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                const timeSpan = group.items.length > 1 && oldestTime !== newestTime ? `${oldestTime} – ${newestTime}` : newestTime
+                const timeSpan = group.items.length > 1 && oldestTime !== newestTime ? `Sent ${oldestTime} – ${newestTime}` : `Sent at ${newestTime}`
                 const isSendingDay = actionLoadingId === `resend_now_${group.dateKey}`
                 const isDraftingDay = actionLoadingId === `resend_draft_${group.dateKey}`
 
@@ -2000,7 +2067,7 @@ export default function AutoPage() {
                           📅 {group.label} <span className="badge" style={{ marginLeft: '0.4rem' }}>{group.items.length}</span>
                         </h3>
                         <p className="muted" style={{ margin: '0.2rem 0 0', fontSize: '0.82rem' }}>
-                          Sent between {timeSpan}
+                          {timeSpan}
                         </p>
                       </div>
                       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -2037,7 +2104,7 @@ export default function AutoPage() {
                               <div>
                                 <h3 style={{ margin: 0, fontSize: '0.98rem' }}>{s.subject}</h3>
                                 <p className="muted" style={{ fontSize: '0.84rem', margin: '0.25rem 0 0' }}>
-                                  To: <strong>{s.contact_email}</strong> • {s.company || 'Unknown company'} • 🕒 {sentTime}{s.account_email ? ` • via ${s.account_email}` : ''}
+                                  To: <strong>{s.contact_email}</strong> {companyLabel(s.company, s.contact_email) ? ` • ${companyLabel(s.company, s.contact_email)}` : ''} • 🕒 {sentTime}{s.account_email ? ` • via ${s.account_email}` : ''}
                                 </p>
                               </div>
                               <span className="tag tag-paid">{s.status === 'replied' ? 'REPLIED' : 'SENT'}</span>
@@ -2111,12 +2178,27 @@ export default function AutoPage() {
                             {(r.trigger || 'manual').toUpperCase()}
                           </span>
                         </td>
-                        <td><code>{r.query || 'Default'}</code></td>
+                        <td style={{ wordBreak: 'normal', overflowWrap: 'anywhere', minWidth: '160px' }}><code style={{ whiteSpace: 'normal' }}>{r.query || 'Default'}</code></td>
                         <td>{r.time_filter || '24h'} / {r.sort_by || 'latest'}</td>
                         <td>
-                          <span className={`tag ${isFailed ? 'tag-unpaid' : 'tag-paid'}`}>
-                            {(r.status || 'completed').toUpperCase()}
-                          </span>
+                          {(() => {
+                            const empty = r.status === 'completed' && !(stats.found > 0)
+                            return (
+                              <>
+                                <span
+                                  className={`tag ${isFailed ? 'tag-unpaid' : empty ? 'tag-skipped' : 'tag-paid'}`}
+                                  style={empty ? { color: '#fcd34d', borderColor: '#f59e0b' } : undefined}
+                                >
+                                  {empty ? 'NO POSTS FOUND' : (r.status || 'completed').toUpperCase()}
+                                </span>
+                                {empty && (
+                                  <div style={{ color: '#fcd34d', fontSize: '0.72rem', marginTop: '0.2rem', maxWidth: '200px' }}>
+                                    LinkedIn may be logged out, or the login window was still open
+                                  </div>
+                                )}
+                              </>
+                            )
+                          })()}
                           {isFailed && issueText ? (
                             <div style={{ color: '#fca5a5', fontSize: '0.72rem', marginTop: '0.2rem', maxWidth: '200px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {issueText}
@@ -2134,7 +2216,7 @@ export default function AutoPage() {
                           <button
                             type="button"
                             className="btn btn-ghost"
-                            style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem' }}
+                            style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem', whiteSpace: 'nowrap' }}
                             onClick={(e) => {
                               e.stopPropagation()
                               setSelectedRun(isSelected ? null : r)
@@ -2584,14 +2666,9 @@ export default function AutoPage() {
             </div>
 
             <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginTop: '0.8rem' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  style={{ width: 'auto' }}
-                  checked={settings.skip_unpaid ?? true}
-                  onChange={(e) => setSettings({ ...settings, skip_unpaid: e.target.checked })}
-                />
-                Skip Unpaid Opportunities
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }} title="Unpaid, performance-based pay, or certificate-only posts are always skipped">
+                <input type="checkbox" style={{ width: 'auto' }} checked readOnly disabled />
+                Unpaid posts are always skipped
               </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
