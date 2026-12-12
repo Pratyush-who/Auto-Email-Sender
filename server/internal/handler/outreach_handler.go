@@ -256,10 +256,7 @@ func (h *OutreachHandler) GenerateOutreach(w http.ResponseWriter, r *http.Reques
 
 		if payload.ContactID == "" && len(post.Extracted.Emails) > 0 {
 			primaryEmail := post.Extracted.Emails[0]
-			company := post.Company
-			if company == "" {
-				company = post.Role
-			}
+			company := post.Company // empty when unknown: the role is not a company name
 			domain := ""
 			if parts := strings.Split(primaryEmail, "@"); len(parts) == 2 {
 				domain = parts[1]
@@ -424,10 +421,7 @@ func (h *OutreachHandler) GenerateOutreachBatch(w http.ResponseWriter, r *http.R
 		if c, found := contactByEmail[primaryEmail]; found {
 			contactID = c.ID
 		} else if h.contactStore != nil {
-			company := p.Company
-			if company == "" {
-				company = p.Role
-			}
+			company := p.Company // empty when unknown: the role is not a company name
 			domain := ""
 			if parts := strings.Split(primaryEmail, "@"); len(parts) == 2 {
 				domain = parts[1]

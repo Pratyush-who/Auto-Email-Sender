@@ -224,6 +224,9 @@ func (r *Repository) KnownMessages(ctx context.Context, accountID string) (map[s
 	return out, rows.Err()
 }
 
+// SuspiciousReplyPrefix starts the outreach error of a reply that asks for money or ID documents.
+const SuspiciousReplyPrefix = "Suspicious reply: "
+
 // RecordMessage stores a message and applies its effect on the outreach, in one transaction.
 // It returns false when the message was already stored.
 func (r *Repository) RecordMessage(ctx context.Context, m StoredMessage) (bool, error) {
@@ -258,8 +261,18 @@ func (r *Repository) RecordMessage(ctx context.Context, m StoredMessage) (bool, 
 		if _, err := tx.Exec(ctx, statements[0], m.OutreachID, m.MessageID, m.Body, m.ReceivedAt); err != nil {
 			return false, fmt.Errorf("failed to store reply: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE outreach SET status='replied', error=NULL, updated_at=NOW() WHERE id=$1::uuid`, m.OutreachID); err != nil {
+		var warning any
+		if m.Warning != "" {
+			warning = SuspiciousReplyPrefix + m.Warning
+		}
+		if _, err := tx.Exec(ctx, `UPDATE outreach SET status='replied', error=$2, updated_at=NOW() WHERE id=$1::uuid`, m.OutreachID, warning); err != nil {
 			return false, err
+		}
+		if m.Warning != "" {
+			if _, err := tx.Exec(ctx, `UPDATE contacts SET trust_score=0, trust_reasons = trust_reasons || jsonb_build_array($2::text)
+				WHERE id = (SELECT contact_id FROM outreach WHERE id=$1::uuid)`, m.OutreachID, "scam reply: "+m.Warning); err != nil {
+				return false, err
+			}
 		}
 	case KindBounce:
 		reason := "Bounce: " + m.Subject
@@ -386,13 +399,18 @@ type Conversation struct {
 	Snippet      string    `json:"snippet"`
 	FirstSentAt  time.Time `json:"first_sent_at"`
 	LastAt       time.Time `json:"last_at"`
+	// Warning is set when a reply asked for money or ID documents.
+	Warning string `json:"warning,omitempty"`
 }
 
 // ListConversations returns a page of conversations and the total number that match.
 func (r *Repository) ListConversations(ctx context.Context, accountID, state, search string, limit, offset int) ([]Conversation, int, error) {
 	rows, err := r.pool.Query(ctx, conversationCTE+`
 		SELECT conv.contact_id::text, conv.account_id::text, a.email, c.email, c.company, conv.subject, conv.state,
-			conv.emails::int, conv.unread::int, conv.snippet, conv.first_sent, conv.last_at, COUNT(*) OVER()::int
+			conv.emails::int, conv.unread::int, conv.snippet, conv.first_sent, conv.last_at,
+			COALESCE((SELECT o.error FROM outreach o WHERE o.contact_id = conv.contact_id
+				AND o.error LIKE '`+SuspiciousReplyPrefix+`%' ORDER BY o.updated_at DESC LIMIT 1), ''),
+			COUNT(*) OVER()::int
 		FROM conv JOIN contacts c ON c.id = conv.contact_id JOIN mail_accounts a ON a.id = conv.account_id
 		WHERE ($1 = '' OR conv.account_id::text = $1)
 		  AND ($2 = '' OR conv.state = $2)
@@ -408,7 +426,7 @@ func (r *Repository) ListConversations(ctx context.Context, accountID, state, se
 	for rows.Next() {
 		var c Conversation
 		if err := rows.Scan(&c.ContactID, &c.AccountID, &c.AccountEmail, &c.ContactEmail, &c.Company, &c.Subject,
-			&c.State, &c.Emails, &c.Unread, &c.Snippet, &c.FirstSentAt, &c.LastAt, &total); err != nil {
+			&c.State, &c.Emails, &c.Unread, &c.Snippet, &c.FirstSentAt, &c.LastAt, &c.Warning, &total); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, c)

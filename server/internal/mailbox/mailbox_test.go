@@ -114,13 +114,13 @@ func TestReplyTarget(t *testing.T) {
 }
 
 func TestBuildMessageRejectsHeaderInjection(t *testing.T) {
-	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test", "Hi\r\nBcc: x@y.test", "b", nil, "", ""); err == nil {
+	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test", "Hi\r\nBcc: x@y.test", "b", nil, "", "", gmail.Extras{}); err == nil {
 		t.Fatal("expected subject injection to fail")
 	}
-	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test\r\nBcc: x@y.test", "Hi", "b", nil, "", ""); err == nil {
+	if _, _, _, err := buildMessage("me@gmail.test", "a@b.test\r\nBcc: x@y.test", "Hi", "b", nil, "", "", gmail.Extras{}); err == nil {
 		t.Fatal("expected recipient injection to fail")
 	}
-	out, to, id, err := buildMessage("me@gmail.test", "<a@b.test>", "Héllo", "body", nil, "<p@x>", "<p@x>")
+	out, to, id, err := buildMessage("me@gmail.test", "<a@b.test>", "Héllo", "body", nil, "<p@x>", "<p@x>", gmail.Extras{})
 	if err != nil || to != "a@b.test" || !strings.HasSuffix(id, "@gmail.test>") {
 		t.Fatal(to, id, err)
 	}
@@ -329,7 +329,7 @@ func TestSyncRecordsRepliesBouncesAndKeepsGoingPerAccount(t *testing.T) {
 			"from:(mailer-daemon": {{ID: "b1", ThreadID: "t2"}},
 		},
 		messages: map[string]*gmail.RawMessage{
-			"r1": {ID: "r1", ThreadID: "t1", ReceivedAt: now, Raw: raw("From: hr@corp.test\nSubject: Re: Role\nMessage-ID: <r1@c>", "Interested")},
+			"r1": {ID: "r1", ThreadID: "t1", ReceivedAt: now, Raw: raw("From: hr@corp.test\nSubject: Re: Role\nMessage-ID: <r1@c>", "Selected! Please pay the registration fee of Rs 999.")},
 			"b1": {ID: "b1", ThreadID: "t2", ReceivedAt: now, Raw: raw("From: mailer-daemon@googlemail.com\nSubject: Delivery Status Notification (Failure)", "bad@dead.test")},
 		},
 	}
@@ -353,6 +353,9 @@ func TestSyncRecordsRepliesBouncesAndKeepsGoingPerAccount(t *testing.T) {
 	}
 	if len(store.recorded) != 2 || store.recorded[0].OutreachID != "o1" || store.recorded[1].OutreachID != "o2" {
 		t.Fatalf("unexpected messages: %+v", store.recorded)
+	}
+	if !strings.Contains(store.recorded[0].Warning, "fee") || store.recorded[1].Warning != "" {
+		t.Fatalf("fee request in the reply should be flagged: %q / %q", store.recorded[0].Warning, store.recorded[1].Warning)
 	}
 }
 

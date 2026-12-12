@@ -99,6 +99,15 @@ What [`start.ps1`](start.ps1) does:
 2. Checks port `3001` and stops any stale worker process so startup never fails with `EADDRINUSE`.
 3. Starts the Playwright Chrome Worker (`worker/src/index.js`) on `http://localhost:3001`.
 
+On Linux or macOS, use [`start.sh`](start.sh) instead (`npm run start:linux`). It does the same three steps.
+
+Linux firewall note: if `ufw` drops incoming traffic by default, the server container cannot reach the worker on the host. Allow it once:
+```bash
+sudo ufw allow in proto tcp from 172.16.0.0/12 to 172.17.0.1 port 3001 comment 'emailauto worker'
+```
+
+If port 8080 is taken, set `SERVER_PORT` and `VITE_API_URL` in `.env` to another port (for example 8081) and recreate the containers.
+
 Useful Docker commands:
 ```bash
 # Rebuild and restart only the Go API server after backend edits

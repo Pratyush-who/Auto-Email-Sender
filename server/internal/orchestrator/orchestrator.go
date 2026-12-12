@@ -512,6 +512,9 @@ func (o *Orchestrator) RunPipeline(
 		if sp.PostedAt != "" {
 			p.Extracted.PostedAt = sp.PostedAt
 		}
+		p.Extracted.AuthorHeadline = sp.AuthorHeadline
+		p.Extracted.AuthorURL = sp.AuthorURL
+		p.Extracted.AuthorVerified = sp.AuthorVerified
 		newPosts = append(newPosts, p)
 	}
 

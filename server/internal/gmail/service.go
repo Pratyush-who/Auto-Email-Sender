@@ -349,12 +349,23 @@ func (s *GmailService) SendMail(
 	attachments []Attachment,
 	inReplyTo, references, threadID string,
 ) (messageID, threadIDOut string, err error) {
+	return s.SendMailWith(ctx, Extras{}, to, subject, body, attachments, inReplyTo, references, threadID)
+}
+
+// SendMailWith is SendMail with BCC and Reply-To headers.
+func (s *GmailService) SendMailWith(
+	ctx context.Context,
+	extras Extras,
+	to, subject, body string,
+	attachments []Attachment,
+	inReplyTo, references, threadID string,
+) (messageID, threadIDOut string, err error) {
 	accessToken, _, err := s.getValidAccessToken(ctx)
 	if err != nil {
 		return "", "", err
 	}
 
-	rawBase64, err := BuildRawMIME(to, subject, body, attachments, inReplyTo, references)
+	rawBase64, err := BuildRawMIMEWith(to, subject, body, attachments, inReplyTo, references, extras, true)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to build MIME payload: %w", err)
 	}
