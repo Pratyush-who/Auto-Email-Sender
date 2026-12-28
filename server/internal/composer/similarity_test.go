@@ -22,11 +22,11 @@ func TestSimilarity_DifferentText(t *testing.T) {
 
 func TestSimilarity_NearIdenticalDetection(t *testing.T) {
 	existing := []string{
-		"Hi Alex,\n\nI noticed your opening for a Go Developer at TechCorp. I have extensive experience building scalable microservices in Go and Postgres.\n\nAttached is my resume. Let me know if you are open to chat.\n\nBest,\nPratyush",
+		"Hi Alex,\n\nI noticed your opening for a Go Developer at TechCorp. I have extensive experience building scalable microservices in Go and Postgres.\n\nAttached is my resume. Let me know if you are open to chat.\n\nBest,\nAsha",
 	}
 
 	// Minor change: swapped word "scalable" -> "high-throughput"
-	candidateNear := "Hi Alex,\n\nI noticed your opening for a Go Developer at TechCorp. I have extensive experience building high-throughput microservices in Go and Postgres.\n\nAttached is my resume. Let me know if you are open to chat.\n\nBest,\nPratyush"
+	candidateNear := "Hi Alex,\n\nI noticed your opening for a Go Developer at TechCorp. I have extensive experience building high-throughput microservices in Go and Postgres.\n\nAttached is my resume. Let me know if you are open to chat.\n\nBest,\nAsha"
 
 	near, score := IsNearIdentical(candidateNear, existing, 0.70)
 	if !near {
@@ -34,7 +34,7 @@ func TestSimilarity_NearIdenticalDetection(t *testing.T) {
 	}
 
 	// Completely distinct candidate
-	candidateDistinct := "Hello Alex,\n\nTechCorp's cloud observability platform caught my attention. Having built automated monitoring pipelines in React and Go, I would love to contribute to your engineering goals.\n\nMy resume is attached for details. Would next Tuesday work for a quick intro call?\n\nWarm regards,\nPratyush"
+	candidateDistinct := "Hello Alex,\n\nTechCorp's cloud observability platform caught my attention. Having built automated monitoring pipelines in React and Go, I would love to contribute to your engineering goals.\n\nMy resume is attached for details. Would next Tuesday work for a quick intro call?\n\nWarm regards,\nAsha"
 
 	nearDistinct, scoreDistinct := IsNearIdentical(candidateDistinct, existing, 0.70)
 	if nearDistinct {

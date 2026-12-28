@@ -1,0 +1,2 @@
+ALTER TABLE profile DROP COLUMN IF EXISTS signature;
+ALTER TABLE profile DROP COLUMN IF EXISTS full_name;

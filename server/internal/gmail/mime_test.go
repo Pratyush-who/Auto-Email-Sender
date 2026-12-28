@@ -91,3 +91,28 @@ func TestBuildRawMIME_WithAttachments(t *testing.T) {
 		t.Errorf("missing base64 encoded attachment content")
 	}
 }
+
+func TestBuildRawMIMEWithExtras(t *testing.T) {
+	decode := func(s string) string {
+		b, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	extras := Extras{Cc: []string{"c@x.test"}, Bcc: []string{"a@x.test", "b@x.test"}, ReplyTo: "me+jobs@gmail.com"}
+	withBcc, err := BuildRawMIMEWith("hr@corp.test", "Hi", "body", nil, "", "", extras, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := decode(withBcc); !strings.Contains(m, "Cc: c@x.test\r\n") || !strings.Contains(m, "Bcc: a@x.test, b@x.test\r\n") || !strings.Contains(m, "Reply-To: me+jobs@gmail.com\r\n") {
+		t.Fatalf("missing headers:\n%s", m)
+	}
+	noBcc, _ := BuildRawMIMEWith("hr@corp.test", "Hi", "body", nil, "", "", extras, false)
+	if strings.Contains(decode(noBcc), "Bcc:") {
+		t.Fatal("Bcc header written when not asked")
+	}
+	if _, err := BuildRawMIMEWith("hr@corp.test", "Hi", "b", nil, "", "", Extras{ReplyTo: "x@y\r\nBcc: z@z"}, false); err == nil {
+		t.Fatal("expected header injection to be rejected")
+	}
+}

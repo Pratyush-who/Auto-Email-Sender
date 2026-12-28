@@ -40,7 +40,7 @@ export default function HirePage() {
       wasRunning.current = st.activity.running
       setError('')
     } catch (err) {
-      setError(err.message === 'Failed to fetch' ? 'Cannot reach the server on port 8080.' : err.message)
+      setError(err.message === 'Failed to fetch' ? `Cannot reach the server at ${import.meta.env.VITE_API_URL || 'http://localhost:8080'}.` : err.message)
     }
   }, [])
 

@@ -174,6 +174,10 @@ func NewCompanyVerifier(
 	}
 }
 
+// personalEmailPenalty is taken off the trust score for a consumer email address. The pipeline
+// gives it back when the address fits the post (see applyQuality).
+const personalEmailPenalty = 25
+
 // IsPersonalDomain checks if the domain belongs to a free/consumer email provider.
 func IsPersonalDomain(domain string) bool {
 	cleaned := strings.ToLower(strings.TrimSpace(domain))
@@ -200,7 +204,10 @@ func (v *CompanyVerifier) Verify(ctx context.Context, company, domain, postText 
 	}
 
 	// 1. Check 30-day domain cache
-	if v.cache != nil {
+	// Personal domains say nothing about the company, so their results are not cached: each
+	// post on gmail.com gets its own analysis.
+	cacheable := v.cache != nil && !IsPersonalDomain(domain)
+	if cacheable {
 		if cached, ok := v.cache.Get(ctx, domain); ok {
 			v.logger.Info("using cached domain verification", "domain", domain, "score", cached.TrustScore)
 			return &VerificationResult{
@@ -269,7 +276,7 @@ func (v *CompanyVerifier) Verify(ctx context.Context, company, domain, postText 
 	}
 
 	// 6. Cache result for 30 days
-	if v.cache != nil {
+	if cacheable {
 		v.cache.Put(ctx, DomainCacheEntry{
 			Domain:         domain,
 			TrustScore:     score,
@@ -375,8 +382,8 @@ func (v *CompanyVerifier) calculateTrustScore(
 
 	// Email domain ownership
 	if isPersonal {
-		score -= 25
-		reasons = append(reasons, "Recruiter uses personal/consumer email provider")
+		score -= personalEmailPenalty
+		reasons = append(reasons, personalEmailReason)
 	} else if hasDNS || hasMX {
 		score += 15
 		reasons = append(reasons, "Corporate company domain verified")

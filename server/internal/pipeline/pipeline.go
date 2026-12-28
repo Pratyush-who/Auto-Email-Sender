@@ -182,10 +182,31 @@ func (p *Pipeline) processPostInternal(ctx context.Context, post *model.Post, se
 		return &ProcessPostResult{Post: post, Passed: false, Reason: post.SkipReason}, nil
 	}
 
+	// Step 4b: Fake-post patterns (fees, lead farming, job-list reposts, chat-only applications…)
+	quality := AssessPost(post.Text, AuthorInfo{
+		Name:     post.Author,
+		Headline: post.Extracted.AuthorHeadline,
+		URL:      post.Extracted.AuthorURL,
+		Verified: post.Extracted.AuthorVerified,
+	}, extracted.Emails, post.Company)
+	post.Extracted.Quality = &quality
+	if len(quality.Hard) > 0 {
+		post.Extracted.IsSuspicious = true
+		post.Extracted.SuspicionReason = strings.Join(quality.Hard, "; ")
+		post.Status = "skipped"
+		post.SkipReason = "fake-post pattern: " + strings.Join(quality.Hard, "; ")
+		if p.postStore != nil {
+			post, _ = p.postStore.SavePost(ctx, post)
+		}
+		return &ProcessPostResult{Post: post, Passed: false, Reason: post.SkipReason}, nil
+	}
+
 	// Step 5: Apply filter rules against settings.
-	// Always allow onsite/hybrid/remote and treat unmentioned stipend as paid (skip only if explicitly unpaid).
+	// Always allow onsite/hybrid/remote. Unpaid posts are always skipped; posts that never
+	// mention pay pass.
 	effectiveSettings := settings
 	effectiveSettings.WorkModes = nil
+	effectiveSettings.SkipUnpaid = true
 	effectiveSettings.SkipUnknownPaid = false
 	passFilter, filterReason := filter.ApplyFilters(*post, effectiveSettings)
 	if !passFilter {
@@ -211,6 +232,7 @@ func (p *Pipeline) processPostInternal(ctx context.Context, post *model.Post, se
 	}
 
 	if verResult != nil {
+		applyQuality(verResult, quality)
 		post.Extracted.CompanySummary = verResult.CompanySummary
 		post.Extracted.RedFlags = verResult.RedFlags
 
@@ -529,4 +551,31 @@ func (p *Pipeline) ProcessBatch(ctx context.Context, posts []model.Post, setting
 	}
 
 	return results, nil
+}
+
+// personalEmailReason is the verifier's reason for a consumer email address.
+const personalEmailReason = "Recruiter uses personal/consumer email provider"
+
+// applyQuality adds the fake-post check to the trust score. A personal address that fits the
+// post (founder, name match, no company website) loses its personal-email penalty.
+func applyQuality(v *VerificationResult, q model.PostQuality) {
+	v.TrustReasons = append([]string(nil), v.TrustReasons...)
+	if v.IsPersonal && q.PersonalEmailOK {
+		for i, r := range v.TrustReasons {
+			if r == personalEmailReason {
+				v.TrustScore += personalEmailPenalty
+				v.TrustReasons[i] = "Personal email is fine here: " + q.PersonalEmailNote
+			}
+		}
+	} else if v.IsPersonal && q.PersonalEmailNote != "" {
+		v.TrustReasons = append(v.TrustReasons, "Personal email is suspicious: "+q.PersonalEmailNote)
+	}
+	v.TrustScore += q.Points
+	for _, r := range q.Plus {
+		v.TrustReasons = append(v.TrustReasons, "Post: "+r)
+	}
+	for _, r := range q.Minus {
+		v.TrustReasons = append(v.TrustReasons, "Post: "+r)
+	}
+	v.TrustScore = max(0, min(100, v.TrustScore))
 }

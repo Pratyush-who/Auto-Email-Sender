@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +19,16 @@ func Connect(ctx context.Context, databaseURL string) (*DB, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse database url: %w", err)
+	}
+
+	// "Today" in queries (daily cap, sent today) follows the app's time zone, the same one the
+	// send window uses. A timezone parameter in DATABASE_URL takes precedence.
+	if _, ok := config.ConnConfig.RuntimeParams["timezone"]; !ok {
+		tz := os.Getenv("APP_TIMEZONE")
+		if tz == "" {
+			tz = "Asia/Kolkata"
+		}
+		config.ConnConfig.RuntimeParams["timezone"] = tz
 	}
 
 	config.MaxConns = 25

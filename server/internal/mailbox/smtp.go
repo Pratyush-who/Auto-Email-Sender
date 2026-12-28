@@ -29,6 +29,7 @@ type appMailbox struct {
 	smtpAddr, imapAddr string
 	insecure           bool // tests only: plain connections to local fake servers
 	imap               *imapClient
+	extras             gmail.Extras
 }
 
 func newAppMailbox(email, password string) *appMailbox {
@@ -61,7 +62,7 @@ func (m *appMailbox) smtpConnect(ctx context.Context) (*smtp.Client, error) {
 }
 
 // buildMessage adds the headers SMTP needs to the shared MIME builder.
-func buildMessage(from, to, subject, body string, attachments []gmail.Attachment, inReplyTo, references string) (raw []byte, recipient, messageID string, err error) {
+func buildMessage(from, to, subject, body string, attachments []gmail.Attachment, inReplyTo, references string, extras gmail.Extras) (raw []byte, recipient, messageID string, err error) {
 	parsed, err := mail.ParseAddress(strings.TrimSpace(to))
 	if err != nil {
 		return nil, "", "", fmt.Errorf("invalid recipient address %q: %w", to, err)
@@ -69,7 +70,8 @@ func buildMessage(from, to, subject, body string, attachments []gmail.Attachment
 	if strings.ContainsAny(subject+inReplyTo+references, "\r\n") {
 		return nil, "", "", errors.New("headers must not contain line breaks")
 	}
-	encoded, err := gmail.BuildRawMIME(parsed.Address, mime.QEncoding.Encode("utf-8", subject), body, attachments, inReplyTo, references)
+	// Bcc stays out of the headers: those recipients are only given to the server as RCPT.
+	encoded, err := gmail.BuildRawMIMEWith(parsed.Address, mime.QEncoding.Encode("utf-8", subject), body, attachments, inReplyTo, references, extras, false)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -90,7 +92,7 @@ func buildMessage(from, to, subject, body string, attachments []gmail.Attachment
 // SendMail sends one email. The returned message ID is the RFC Message-ID; Gmail's own thread
 // ID is looked up during the next sync.
 func (m *appMailbox) SendMail(ctx context.Context, to, subject, body string, attachments []gmail.Attachment, inReplyTo, references, _ string) (string, string, error) {
-	raw, recipient, messageID, err := buildMessage(m.email, to, subject, body, attachments, inReplyTo, references)
+	raw, recipient, messageID, err := buildMessage(m.email, to, subject, body, attachments, inReplyTo, references, m.extras)
 	if err != nil {
 		return "", "", err
 	}
@@ -104,6 +106,14 @@ func (m *appMailbox) SendMail(ctx context.Context, to, subject, body string, att
 	}
 	if err := client.Rcpt(recipient); err != nil {
 		return "", "", fmt.Errorf("smtp recipient rejected: %w", err)
+	}
+	for _, copyTo := range append(append([]string{}, m.extras.Cc...), m.extras.Bcc...) {
+		if strings.EqualFold(copyTo, recipient) {
+			continue
+		}
+		if err := client.Rcpt(copyTo); err != nil {
+			return "", "", fmt.Errorf("smtp copy recipient %s rejected: %w", copyTo, err)
+		}
 	}
 	w, err := client.Data()
 	if err != nil {
@@ -160,6 +170,15 @@ func (m *appMailbox) Verify(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// Label puts a Gmail label on messages found by Search or Get in this session.
+func (m *appMailbox) Label(ctx context.Context, ids []string, label string) error {
+	c, err := m.reader(ctx)
+	if err != nil {
+		return err
+	}
+	return c.label(ctx, ids, label)
 }
 
 // Close ends the IMAP session.

@@ -16,10 +16,35 @@ type Attachment struct {
 	Content     []byte `json:"content"`
 }
 
+// Extras are optional headers added to every outgoing email.
+type Extras struct {
+	Cc      []string // visible copies
+	Bcc     []string // blind copies; only written as a header when the transport asks for it
+	ReplyTo string   // where replies should go; empty = the sender
+}
+
+func headerSafe(values ...string) bool {
+	for _, v := range values {
+		if strings.ContainsAny(v, "\r\n") {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildRawMIME constructs a multipart/mixed RFC 2822 MIME message (matching gmailService.js logic)
 // with text/plain body, optional attachments, In-Reply-To, and References headers.
 // Returns a URL-safe Base64 encoded string ready for the Gmail REST API messages.send endpoint.
 func BuildRawMIME(to, subject, body string, attachments []Attachment, inReplyTo, references string) (string, error) {
+	return BuildRawMIMEWith(to, subject, body, attachments, inReplyTo, references, Extras{}, false)
+}
+
+// BuildRawMIMEWith is BuildRawMIME with extra headers. The Gmail API reads recipients from a Bcc
+// header and removes it before delivery, so it passes writeBcc; SMTP lists them as RCPT instead.
+func BuildRawMIMEWith(to, subject, body string, attachments []Attachment, inReplyTo, references string, extras Extras, writeBcc bool) (string, error) {
+	if !headerSafe(append(append([]string{to, extras.ReplyTo}, extras.Cc...), extras.Bcc...)...) {
+		return "", fmt.Errorf("headers must not contain line breaks")
+	}
 	randomBytes := make([]byte, 16)
 	_, _ = rand.Read(randomBytes)
 	boundary := fmt.Sprintf("boundary_%s", hex.EncodeToString(randomBytes))
@@ -31,6 +56,15 @@ func BuildRawMIME(to, subject, body string, attachments []Attachment, inReplyTo,
 
 	var headers []string
 	headers = append(headers, fmt.Sprintf("To: %s", recipient))
+	if len(extras.Cc) > 0 {
+		headers = append(headers, fmt.Sprintf("Cc: %s", strings.Join(extras.Cc, ", ")))
+	}
+	if writeBcc && len(extras.Bcc) > 0 {
+		headers = append(headers, fmt.Sprintf("Bcc: %s", strings.Join(extras.Bcc, ", ")))
+	}
+	if r := strings.TrimSpace(extras.ReplyTo); r != "" {
+		headers = append(headers, fmt.Sprintf("Reply-To: %s", r))
+	}
 	headers = append(headers, fmt.Sprintf("Subject: %s", subject))
 	headers = append(headers, "MIME-Version: 1.0")
 	headers = append(headers, fmt.Sprintf("Content-Type: multipart/mixed; boundary=\"%s\"", boundary))

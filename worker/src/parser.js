@@ -32,6 +32,22 @@ export function buildLinkedInSearchUrl({ query, timeFilter = '24h', sortBy = 'la
  * Expands "see more" buttons and extracts post elements into clean JSON objects.
  * Supports both modern LinkedIn SDUI (LazyColumn) and legacy feed containers.
  */
+// parseHeadline picks the author's headline ("Founder at Acme | AI") out of the text LinkedIn
+// shows beside a post's author: name, connection degree, headline, post age.
+export function parseHeadline(actorText = '', authorName = '') {
+  const name = authorName.trim().toLowerCase()
+  const lines = String(actorText).split('\n').map(l => l.trim()).filter(Boolean)
+  for (const line of lines) {
+    const l = line.toLowerCase()
+    if (name && l.startsWith(name)) continue
+    if (/^(•\s*)?(1st|2nd|3rd\+?|3rd|following|follow|verified|premium|view my (newsletter|services))\b/i.test(line)) continue
+    if (/^\d+\s*(m|h|d|w|mo|yr)s?\b/i.test(line) || /\bfollowers\b/i.test(line) && line.length < 30) continue
+    if (/^(edited|promoted|•)$/i.test(line)) continue
+    return line.slice(0, 200)
+  }
+  return ''
+}
+
 export async function extractPostsFromPage(page, existingUrls = new Set(), existingFingerprints = new Set()) {
   // 1. Expand all visible "see more" / show more buttons instantly in the DOM
   try {
@@ -262,6 +278,16 @@ export async function extractPostsFromPage(page, existingUrls = new Set(), exist
         postUrl = `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(searchQ)}`
       }
 
+      // Author details for the fake-post check: headline, profile link and verified badge
+      const headlineEl = card.querySelector('.update-components-actor__description, .feed-shared-actor__description, .update-components-actor__subtitle')
+      const actorText = headlineEl
+        ? (headlineEl.innerText || headlineEl.textContent || '')
+        : (authorAnchor ? (authorAnchor.innerText || '') : '')
+      const authorHref = authorAnchor ? (authorAnchor.href || '').split('?')[0] : ''
+      const authorVerified = !!card.querySelector(
+        '[data-test-icon*="verified"], [aria-label*="Verified" i], .text-view-model__verified-icon, [class*="verified-badge"], [class*="verification-badge"]'
+      )
+
       // Extract relative post time (e.g. "2h", "45m", "1d", "3d", "1w")
       let postedAt = ''
       const subDescEl = card.querySelector('.update-components-actor__sub-description, .feed-shared-actor__sub-description, time, span[aria-hidden="true"]')
@@ -290,6 +316,9 @@ export async function extractPostsFromPage(page, existingUrls = new Set(), exist
         author: authorName,
         text: postText.trim(),
         postedAt,
+        actorText,
+        authorHref,
+        authorVerified,
       })
     }
 
@@ -336,6 +365,9 @@ export async function extractPostsFromPage(page, existingUrls = new Set(), exist
         author: post.author,
         text: post.text,
         postedAt: post.postedAt,
+        authorHeadline: parseHeadline(post.actorText, post.author),
+        authorUrl: post.authorHref || '',
+        authorVerified: !!post.authorVerified,
       })
     }
   }

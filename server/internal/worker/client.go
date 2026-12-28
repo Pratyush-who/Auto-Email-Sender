@@ -28,6 +28,10 @@ type ScrapedPost struct {
 	Author   string `json:"author"`
 	Text     string `json:"text"`
 	PostedAt string `json:"postedAt,omitempty"`
+	// Author details used by the fake-post check.
+	AuthorHeadline string `json:"authorHeadline,omitempty"`
+	AuthorURL      string `json:"authorUrl,omitempty"`
+	AuthorVerified bool   `json:"authorVerified,omitempty"`
 }
 
 // ScrapeResponse represents response from worker /scrape endpoint.

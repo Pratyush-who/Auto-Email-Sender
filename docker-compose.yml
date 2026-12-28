@@ -29,7 +29,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-emailauto}:${POSTGRES_PASSWORD:-emailauto}@postgres:5432/${POSTGRES_DB:-emailauto}?sslmode=disable
-      PORT: ${SERVER_PORT:-8080}
+      # Container always listens on 8080; SERVER_PORT only picks the host port.
+      PORT: "8080"
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENV: ${ENV:-development}
@@ -40,7 +41,7 @@ services:
       GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-90}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
-      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:8080/auth/callback}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:${SERVER_PORT:-8080}/auth/callback}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       WORKER_URL: http://host.docker.internal:3001
       UPLOAD_DIR: /app/uploads

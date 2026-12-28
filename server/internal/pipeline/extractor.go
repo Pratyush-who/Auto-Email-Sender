@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"emailauto-server/internal/model"
+
 	"context"
 	"fmt"
 	"regexp"
@@ -161,28 +163,25 @@ func ExtractPostWithRegex(postText string) *PostExtractionResult {
 		workMode = "onsite"
 	}
 
-	// Assume paid unless explicitly marked unpaid (even if stipend is not mentioned)
-	paidStatus := "paid"
-	unpaidIndicators := []string{"unpaid", "no stipend", "without pay", "zero stipend", "for exposure", "volunteer"}
-	for _, ind := range unpaidIndicators {
-		if strings.Contains(lowerText, ind) {
-			paidStatus = "unpaid"
-			break
-		}
-	}
+	paidStatus := DetectPay(postText)
 
-	// Try extracting role from known titles
-	role := "Software Developer"
-	knownRoles := []string{
-		"Flutter Developer", "Flutter App Developer", "Go Developer", "Golang Developer",
-		"Backend Developer", "Frontend Developer", "Full Stack Developer", "Android Developer",
-		"iOS Developer", "Software Engineer",
-	}
-	for _, kr := range knownRoles {
-		if strings.Contains(lowerText, strings.ToLower(kr)) {
-			role = kr
-			break
+	// Read the job title from the post, then fall back to known titles
+	role := DetectRole(postText)
+	if role == "" {
+		knownRoles := []string{
+			"Flutter Developer", "Flutter App Developer", "Go Developer", "Golang Developer",
+			"Backend Developer", "Frontend Developer", "Full Stack Developer", "Android Developer",
+			"iOS Developer", "Software Engineer",
 		}
+		for _, kr := range knownRoles {
+			if strings.Contains(lowerText, strings.ToLower(kr)) {
+				role = kr
+				break
+			}
+		}
+	}
+	if role == "" {
+		role = model.UnknownRole
 	}
 
 	company := ""
@@ -264,13 +263,13 @@ func (e *PostExtractor) ExtractPost(ctx context.Context, postText string) (*Post
 			"role":                  map[string]any{"type": "string"},
 			"work_mode":             map[string]any{"type": "string"},
 			"location":              map[string]any{"type": "string"},
-			"experience_required":  map[string]any{"type": "string"},
-			"experience_years":     map[string]any{"type": "number"},
-			"tech_stack":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"stipend_text":         map[string]any{"type": "string"},
-			"stipend_amount":       map[string]any{"type": "number"},
-			"paid_status":          map[string]any{"type": "string"},
-			"apply_instructions":   map[string]any{"type": "string"},
+			"experience_required":   map[string]any{"type": "string"},
+			"experience_years":      map[string]any{"type": "number"},
+			"tech_stack":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"stipend_text":          map[string]any{"type": "string"},
+			"stipend_amount":        map[string]any{"type": "number"},
+			"paid_status":           map[string]any{"type": "string"},
+			"apply_instructions":    map[string]any{"type": "string"},
 			"required_subject_line": map[string]any{"type": "string"},
 			"apply_via_email":       map[string]any{"type": "boolean"},
 			"is_suspicious":         map[string]any{"type": "boolean"},
@@ -290,13 +289,8 @@ func (e *PostExtractor) ExtractPost(ctx context.Context, postText string) (*Post
 		result.ApplyViaEmail = true
 	}
 
-	lowerText := strings.ToLower(postText)
-	unpaidIndicators := []string{"unpaid", "no stipend", "for exposure", "exposure", "for experience", "volunteer"}
-	for _, ind := range unpaidIndicators {
-		if strings.Contains(lowerText, ind) {
-			result.PaidStatus = "unpaid"
-			break
-		}
+	if DetectPay(postText) == PayUnpaid {
+		result.PaidStatus = PayUnpaid
 	}
 
 	return &result, nil

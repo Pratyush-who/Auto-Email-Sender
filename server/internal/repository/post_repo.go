@@ -189,6 +189,24 @@ func (r *PostRepository) CreateRun(ctx context.Context, run *model.Run) (*model.
 	return &created, nil
 }
 
+// FailInterruptedRuns marks runs left pending or running by an earlier server process as failed.
+// Call it at startup, before any new run can begin. It returns how many runs it changed.
+func (r *PostRepository) FailInterruptedRuns(ctx context.Context) (int64, error) {
+	if r.pool == nil {
+		return 0, errors.New("database pool is not initialized")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE runs SET status = 'failed', finished_at = NOW(),
+			stats = COALESCE(stats, '{}'::jsonb) || jsonb_build_object(
+				'error', 'the server restarted while this run was in progress; run it again',
+				'issue', 'interrupted by a server restart')
+		WHERE status IN ('pending', 'running')`)
+	if err != nil {
+		return 0, fmt.Errorf("failed to close interrupted runs: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // UpdateRun updates status, finished_at, and stats of an existing run.
 func (r *PostRepository) UpdateRun(ctx context.Context, runID, status string, finishedAt time.Time, stats map[string]any) error {
 	if r.pool == nil {

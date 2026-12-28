@@ -64,6 +64,56 @@ type Manager struct {
 	open func(ctx context.Context, a Account) (Mailbox, error)
 	// newGmail builds a Gmail API service. Replaced in tests.
 	newGmail func(clientID, clientSecret string, store gmail.TokenStore) *gmail.GmailService
+	// prefs reads the user's mail options. Nil means none.
+	prefs func(ctx context.Context) (Prefs, error)
+}
+
+// WithPrefs sets where the manager reads BCC, Reply-To and label options from.
+func (m *Manager) WithPrefs(f func(ctx context.Context) (Prefs, error)) *Manager {
+	m.prefs = f
+	return m
+}
+
+func (m *Manager) loadPrefs(ctx context.Context) Prefs {
+	if m.prefs == nil {
+		return Prefs{}
+	}
+	p, err := m.prefs(ctx)
+	if err != nil {
+		m.logger.Warn("could not read mail options, sending without them", "error", err)
+		return Prefs{}
+	}
+	return p
+}
+
+// PlusAddress returns local+tag@domain, replacing any existing +suffix.
+func PlusAddress(email, tag string) string {
+	at := strings.LastIndex(email, "@")
+	if tag == "" || at <= 0 {
+		return ""
+	}
+	local, domain := email[:at], email[at+1:]
+	if i := strings.Index(local, "+"); i >= 0 {
+		local = local[:i]
+	}
+	return local + "+" + tag + "@" + domain
+}
+
+// extrasFor builds the headers for mail sent from account a.
+func extrasFor(p Prefs, a Account) gmail.Extras {
+	seen := map[string]bool{strings.ToLower(a.Email): true}
+	keep := func(list []string) []string {
+		var out []string
+		for _, addr := range list {
+			if k := strings.ToLower(addr); !seen[k] {
+				seen[k] = true
+				out = append(out, addr)
+			}
+		}
+		return out
+	}
+	cc := keep(p.Cc) // CC first: an address in both lists is copied visibly once
+	return gmail.Extras{Cc: cc, Bcc: keep(p.Bcc), ReplyTo: PlusAddress(a.Email, p.ReplyToTag)}
 }
 
 // NewManager creates a Manager.
@@ -113,7 +163,14 @@ func (t *accountTokens) DeleteToken(ctx context.Context) error {
 	return t.m.store.DisconnectAccount(ctx, t.a.ID)
 }
 
-type apiMailbox struct{ *gmail.GmailService }
+type apiMailbox struct {
+	*gmail.GmailService
+	extras gmail.Extras
+}
+
+func (b apiMailbox) SendMail(ctx context.Context, to, subject, body string, attachments []gmail.Attachment, inReplyTo, references, threadID string) (string, string, error) {
+	return b.SendMailWith(ctx, b.extras, to, subject, body, attachments, inReplyTo, references, threadID)
+}
 
 func (b apiMailbox) Get(ctx context.Context, id string) (*gmail.RawMessage, error) {
 	return b.GetRawMessage(ctx, id)
@@ -131,22 +188,25 @@ func (m *Manager) clientFor(a Account) (string, string, error) {
 	return a.ClientID, secret, nil
 }
 
-func (m *Manager) openMailbox(_ context.Context, a Account) (Mailbox, error) {
+func (m *Manager) openMailbox(ctx context.Context, a Account) (Mailbox, error) {
 	if a.Status == AccountDisconnected || a.SecretEnc == "" {
 		return nil, fmt.Errorf("google account is not connected: reconnect %s", a.Email)
 	}
+	extras := extrasFor(m.loadPrefs(ctx), a)
 	if a.AuthType == AuthAppPassword {
 		password, err := gmail.DecryptAESGCM(a.SecretEnc, m.cfg.EncryptionKey)
 		if err != nil {
 			return nil, fmt.Errorf("could not read the stored app password for %s: %w", a.Email, err)
 		}
-		return newAppMailbox(a.Email, password), nil
+		box := newAppMailbox(a.Email, password)
+		box.extras = extras
+		return box, nil
 	}
 	id, secret, err := m.clientFor(a)
 	if err != nil {
 		return nil, err
 	}
-	return apiMailbox{m.newGmail(id, secret, &accountTokens{m: m, a: a})}, nil
+	return apiMailbox{GmailService: m.newGmail(id, secret, &accountTokens{m: m, a: a}), extras: extras}, nil
 }
 
 // Mailbox opens the mailbox of an account. Callers must Close it.
