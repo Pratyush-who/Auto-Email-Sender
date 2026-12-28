@@ -113,6 +113,15 @@ export default function AutoPage() {
   const [onlyReadyToDraft, setOnlyReadyToDraft] = useState(false)
   const [editingDraftId, setEditingDraftId] = useState(null)
   const [draftEditValues, setDraftEditValues] = useState({ subject: '', body: '' })
+  const [showManualEntry, setShowManualEntry] = useState(false)
+  const [manualEntry, setManualEntry] = useState({
+    email: '',
+    company: '',
+    subject: '',
+    body: '',
+    scheduledAt: '',
+  })
+  const [manualEntryError, setManualEntryError] = useState('')
   const [selectedRun, setSelectedRun] = useState(null)
   const [actionLoadingId, setActionLoadingId] = useState(null)
   const [scrapeProgress, setScrapeProgress] = useState(null)
@@ -640,6 +649,60 @@ export default function AutoPage() {
       showToast('✓ Outreach queue emptied!')
     } catch (err) {
       showToast(`Empty queue error: ${err.message}`)
+    } finally {
+      setActionLoadingId(null)
+    }
+  }
+
+  const handleCreateManualEntry = async (status = 'queued') => {
+    const email = manualEntry.email.trim().toLowerCase()
+    const subject = manualEntry.subject.trim()
+    const body = manualEntry.body.trim()
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setManualEntryError('Please enter a valid recipient email address.')
+      return
+    }
+    if (!subject) {
+      setManualEntryError('Subject line is required.')
+      return
+    }
+    if (!body) {
+      setManualEntryError('Email body is required.')
+      return
+    }
+
+    let scheduledIso = ''
+    if (manualEntry.scheduledAt) {
+      const parsed = new Date(manualEntry.scheduledAt)
+      if (Number.isNaN(parsed.getTime())) {
+        setManualEntryError('Please enter a valid schedule date & time.')
+        return
+      }
+      scheduledIso = parsed.toISOString()
+    }
+
+    setManualEntryError('')
+    setActionLoadingId('manual_entry_' + status)
+    try {
+      await api.createManualOutreach({
+        email,
+        company: manualEntry.company.trim(),
+        subject,
+        body,
+        status,
+        scheduledAt: scheduledIso,
+      })
+      setManualEntry({ email: '', company: '', subject: '', body: '', scheduledAt: '' })
+      setShowManualEntry(false)
+      await loadAllData()
+      showToast(
+        status === 'draft'
+          ? `✓ Saved manual email for ${email} to Drafts`
+          : `✓ Added manual email for ${email} to Queue`
+      )
+    } catch (err) {
+      setManualEntryError(err.message || 'Failed to add manual entry.')
     } finally {
       setActionLoadingId(null)
     }
@@ -1910,30 +1973,151 @@ export default function AutoPage() {
                 Approved emails scheduled to send within your daily window respecting time gaps.
               </p>
             </div>
-            {queue.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 600 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-manual-add"
+                onClick={() => {
+                  setShowManualEntry((prev) => !prev)
+                  setManualEntryError('')
+                }}
+                disabled={Boolean(actionLoadingId)}
+              >
+                {showManualEntry ? '✕ Close Form' : '+ Add Manual Entry'}
+              </button>
+              {queue.length > 0 && (
+                <>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      style={{ width: 'auto' }}
+                      checked={queue.length > 0 && selectedQueueIds.length === queue.length}
+                      onChange={handleSelectAllQueue}
+                    />
+                    Select All ({queue.length})
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-kill"
+                    onClick={handleEmptyQueue}
+                    disabled={Boolean(actionLoadingId)}
+                    style={{ padding: '0.35rem 0.85rem', fontSize: '0.82rem', whiteSpace: 'nowrap' }}
+                    title="Cancel and remove all emails from the queue"
+                  >
+                    {actionLoadingId === 'empty_queue' ? '⏳ Emptying...' : `🗑 Empty Queue (${queue.length})`}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {showManualEntry && (
+            <div className="manual-entry-panel">
+              <div className="manual-entry-header">
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1rem' }}>New Manual Email Entry</h3>
+                  <p className="muted" style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem' }}>
+                    Add a recipient directly to your queue to schedule or send right away.
+                  </p>
+                </div>
+              </div>
+
+              <div className="manual-entry-grid">
+                <label className="manual-entry-field">
+                  <span>Recipient Email *</span>
                   <input
-                    type="checkbox"
-                    style={{ width: 'auto' }}
-                    checked={queue.length > 0 && selectedQueueIds.length === queue.length}
-                    onChange={handleSelectAllQueue}
+                    type="email"
+                    placeholder="hr@company.com"
+                    value={manualEntry.email}
+                    onChange={(e) => {
+                      setManualEntry({ ...manualEntry, email: e.target.value })
+                      if (manualEntryError) setManualEntryError('')
+                    }}
                   />
-                  Select All ({queue.length})
                 </label>
+
+                <label className="manual-entry-field">
+                  <span>Company (optional)</span>
+                  <input
+                    type="text"
+                    placeholder="Auto-detected from domain"
+                    value={manualEntry.company}
+                    onChange={(e) => setManualEntry({ ...manualEntry, company: e.target.value })}
+                  />
+                </label>
+
+                <label className="manual-entry-field manual-entry-full">
+                  <span>Subject *</span>
+                  <input
+                    type="text"
+                    placeholder="Application for Software Engineer role"
+                    value={manualEntry.subject}
+                    onChange={(e) => {
+                      setManualEntry({ ...manualEntry, subject: e.target.value })
+                      if (manualEntryError) setManualEntryError('')
+                    }}
+                  />
+                </label>
+
+                <label className="manual-entry-field manual-entry-full">
+                  <span>Schedule Time (optional — leave blank to send anytime)</span>
+                  <input
+                    type="datetime-local"
+                    value={manualEntry.scheduledAt}
+                    onChange={(e) => setManualEntry({ ...manualEntry, scheduledAt: e.target.value })}
+                  />
+                </label>
+
+                <label className="manual-entry-field manual-entry-full">
+                  <span>Email Body *</span>
+                  <textarea
+                    rows="6"
+                    placeholder="Hi Team,&#10;&#10;I came across your opening and would love to apply..."
+                    value={manualEntry.body}
+                    onChange={(e) => {
+                      setManualEntry({ ...manualEntry, body: e.target.value })
+                      if (manualEntryError) setManualEntryError('')
+                    }}
+                  />
+                </label>
+              </div>
+
+              {manualEntryError && (
+                <p className="manual-entry-error">{manualEntryError}</p>
+              )}
+
+              <div className="manual-entry-actions">
                 <button
                   type="button"
-                  className="btn btn-kill"
-                  onClick={handleEmptyQueue}
+                  className="btn-send-now"
+                  onClick={() => handleCreateManualEntry('queued')}
                   disabled={Boolean(actionLoadingId)}
-                  style={{ padding: '0.35rem 0.85rem', fontSize: '0.82rem', whiteSpace: 'nowrap' }}
-                  title="Cancel and remove all emails from the queue"
                 >
-                  {actionLoadingId === 'empty_queue' ? '⏳ Emptying...' : `🗑 Empty Queue (${queue.length})`}
+                  {actionLoadingId === 'manual_entry_queued' ? '⏳ Adding...' : '✓ Add to Queue'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => handleCreateManualEntry('draft')}
+                  disabled={Boolean(actionLoadingId)}
+                >
+                  {actionLoadingId === 'manual_entry_draft' ? '⏳ Saving...' : 'Save as Draft'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setShowManualEntry(false)
+                    setManualEntryError('')
+                  }}
+                  disabled={Boolean(actionLoadingId)}
+                  style={{ marginLeft: 'auto' }}
+                >
+                  Cancel
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {selectedQueueIds.length > 0 && (
             <div className="bulk-toolbar">

@@ -538,6 +538,106 @@ input:checked + .slider:before {
 .tag-skipped { background: #27272a; color: #a1a1aa; border: 1px solid #3f3f46; }
 .tag-bounce { background: #7f1d1d; color: #fecaca; font-weight: 700; }
 
+/* Manual Entry Panel in Outreach Queue */
+.btn-manual-add {
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  border-radius: 6px;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-manual-add:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.24);
+  border-color: #60a5fa;
+}
+
+.manual-entry-panel {
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  padding: 1.1rem;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  display: grid;
+  gap: 0.9rem;
+}
+
+.manual-entry-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.manual-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.manual-entry-field {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #d4d4d8;
+}
+
+.manual-entry-field input,
+.manual-entry-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: #09090b;
+  color: #f4f4f5;
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+
+.manual-entry-field input:focus,
+.manual-entry-field textarea:focus {
+  outline: none;
+  border-color: #60a5fa;
+}
+
+.manual-entry-field textarea {
+  resize: vertical;
+  min-height: 120px;
+  line-height: 1.45;
+}
+
+.manual-entry-full {
+  grid-column: 1 / -1;
+}
+
+.manual-entry-error {
+  margin: 0;
+  color: #fca5a5;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.manual-entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .manual-entry-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .email-preview-box {
   background: #070707;
   border: 1px solid #27272a;

@@ -37,11 +37,17 @@ var (
 	payRequestRe = regexp.MustCompile(`(?i)\b(?:pay|deposit|transfer|send|remit)\b[^.\n]{0,30}(?:₹|rs\.?\s?|inr\s?|\$|usd\s?)\s?\d|\bupi\s*(?:id|number)?\s*[:\-]|\bpayment\s+link\b|\b(?:gpay|google\s+pay|phonepe|paytm)\s+(?:to|on|number|at)\b|\bbuy\b[^.\n]{0,30}\b(?:laptop|kit|software|equipment)\b[^.\n]{0,30}\b(?:from|through)\s+(?:our|the)\s+(?:vendor|partner|store)`)
 
 	// Posts by people looking for work, not offering it.
-	jobSeekerRe      = regexp.MustCompile(`(?i)\b(?:i'?m|i\s+am)\s+(?:actively\s+|currently\s+|now\s+)?(?:looking|seeking|searching|hunting|open)\s+(?:for\s+)?(?:(?:a|an|new|full[- ]time|exciting|my\s+first)\s+)*(?:jobs?|roles?|opportunit\w*|internships?|positions?|work)\b|#opentowork\b|\bopen\s+to\s+work\b|\b(?:currently|actively)\s+seeking\s+(?:new\s+)?(?:opportunit\w*|roles?|internships?|jobs?|positions?)\b|\bi'?m\s+(?:a|an)\s+(?:final[- ]year|recent|fresh|\d{4})\b[^.\n]{0,60}\b(?:student|graduate|grad)\b[^.\n]{0,80}\b(?:looking|seeking)\b`)
-	jobSeekerLooseRe = regexp.MustCompile(`(?i)\bi'?m\s+(?:actively\s+|currently\s+)?(?:looking|seeking|searching)\s+for\b[^.!\n]{0,90}\bopportunit\w*|\bi'?m\b[^.!\n]{0,60}\b(?:final[- ]year|pre[- ]final|fresher|recent\s+graduate|graduate|student)\b[^.!\n]{0,60}\b(?:looking|seeking)\b`)
-	hiringSelfRe     = regexp.MustCompile(`(?i)\b(?:we'?re|we\s+are|i'?m|i\s+am)\s+(?:now\s+)?hiring\b|\bjoin\s+(?:our|my)\s+team\b|\bwe\s+are\s+looking\s+for\b`)
-	hashtagRe        = regexp.MustCompile(`#[\p{L}\d_]+`)
-	emailAddrRe      = regexp.MustCompile(`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`)
+	jobSeekerHashtagRe = regexp.MustCompile(`(?i)#(?:opentowork|openforwork|jobseeker|lookingforajob|lookingforjob|lookingforinternship|lookingforwork|lookingforopportunities|hireme|availableforhire|immediatejoiner|availableimmediately|readytowork|jobsearch|jobhunt|opentoroles|openforopportunities)\b`)
+	jobSeekerRe        = regexp.MustCompile(`(?i)\b(?:i'm|i\s+am)\s+(?:actively\s+|currently\s+|now\s+)?(?:looking|seeking|searching|hunting|exploring|open)\s+(?:for\s+|to\s+)?(?:[^.\n!?]{0,110}\s+)?(?:jobs?|roles?|opportunit\w*|internships?|positions?|openings?|referrals?|work|full[- ]time|part[- ]time|freelance|contract)\b|\b(?:currently|actively)\s+(?:looking\s+for|seeking|searching\s+for|exploring|open\s+to)\s+(?:(?:new|full[- ]time|part[- ]time|remote|hybrid|onsite|entry[- ]level|exciting|paid|summer|any|my\s+next|my\s+first)\s+)*(?:[^.\n!?]{0,80}\s+)?(?:opportunit\w*|roles?|internships?|jobs?|positions?|openings?|referrals?)\b`)
+	jobSeekerStudentRe = regexp.MustCompile(`(?i)\b(?:i'm|i\s+am|my\s+name\s+is)\b[^.\n!?]{0,70}\b(?:final[- ]year|pre[- ]final|recent\s+graduate|fresh(?:er|\s+graduate)|undergraduate|b\.?\s?tech|b\.?\s?e\.?\b|bca|mca|m\.?\s?tech|cs\s+student|computer\s+science\s+student|self[- ]taught)\b[^.\n!?]{0,90}\b(?:looking|seeking|searching|open\s+to|exploring|eager\s+to|hoping\s+to|available)\b`)
+	jobSeekerContactRe = regexp.MustCompile(`(?i)\b(?:happy|glad|ready|available)\s+to\s+share\s+my\s+(?:resume|cv)\b|\b(?:here\s+is|attached\s+is|i\s+have\s+attached|i'?ve\s+attached|find\s+attached)\s+my\s+(?:resume|cv)\b|\b(?:feel\s+free\s+to\s+)?(?:reach\s+out\s+to\s+me|you\s+can\s+reach\s+me|contact\s+me)\s+(?:at|via|on)\b|\b(?:drop|send)\s+me\s+(?:a|an)\s+(?:mail|email|e-?mail|dm|message)\b|\b(?:email|mail|dm|message)\s+me\s+if\s+(?:you|your\s+(?:team|company|org|organization))\b|\blet\s+me\s+know\s+if\s+(?:you're|you\s+are|your\s+(?:team|company|org|organization)\s+is)\s+(?:hiring|looking)\b|\bif\s+(?:your|you\s+know\s+any)\s+(?:company|team|org|organization|startup|network)\s+is\s+(?:hiring|looking)\b|\bif\s+(?:you\s+have|there\s+(?:is|are))\s+any\s+(?:openings?|vacanc\w*|roles?|opportunit\w*|internships?|positions?)\b|\b(?:please\s+)?refer\s+me\b|\b(?:looking|seeking)\s+(?:for\s+)?(?:a\s+)?referral\b|\b(?:any|all)\s+(?:leads|referrals|recommendations)\s+(?:would\s+be|are)\s+(?:greatly\s+)?appreciated\b|\bplease\s+consider\s+me\b|\b(?:open|willing)\s+to\s+relocate\b|\b(?:serving|my)\s+notice\s+period\b|\bavailable\s+(?:to\s+join\s+immediately|for\s+immediate\s+(?:joining|start))\b|\bcan\s+join\s+immediately\b`)
+	jobSeekerIntroRe   = regexp.MustCompile(`(?i)\bopen\s+to\s+work\b|\bopen\s+to\s+(?:full[- ]time|part[- ]time|remote|hybrid|onsite|internships?|freelance|contract|new\s+roles?|new\s+opportunit\w*|entry[- ]level|software)\b|\bexploring\s+new\s+(?:career\s+)?(?:opportunit\w*|roles?)\b|\bcurrently\s+exploring\b|\b(?:looking|seeking)\s+for\s+my\s+next\s+(?:role|opportunity|chapter|challenge|position|move|adventure)\b|\bmy\s+project\s+experience\b|\bmy\s+skills\s+include\b|\bi\s+recently\s+graduated\b|\bi\s+graduated\s+in\b`)
+	immediateJoinerRe  = regexp.MustCompile(`(?i)\bimmediate\s+joiner\b`)
+	immediateHiringRe  = regexp.MustCompile(`(?i)\b(?:looking\s+for|need|hiring|seeking|prefer|want)\s+(?:an?\s+)?immediate\s+joiner\b|\bimmediate\s+joiners?\s+(?:preferred|required|only|welcome|are\s+preferred|can\s+apply)\b`)
+	hiringSelfRe       = regexp.MustCompile(`(?i)\b(?:we're|we\s+are|i'm|i\s+am|our\s+(?:team|company|startup)\s+is)\s+(?:now\s+|currently\s+|actively\s+|urgently\s+)?hiring\b|\bjoin\s+(?:our|my)\s+(?:team|startup|company)\b|\bwe\s+are\s+(?:currently\s+|actively\s+)?looking\s+for\b|\bsend\s+(?:your|ur)\s+(?:resume|cv|portfolio)\b|\bshare\s+(?:your|ur)\s+(?:resume|cv|portfolio)\b|\bdrop\s+(?:your|ur)\s+(?:resume|cv)\s+(?:at|to)\b`)
+	hiringOfferPhraseRe = regexp.MustCompile(`(?i)\b(?:to\s+join|for\s+(?:our|my)\s+(?:team|startup|company|org|organization|client|agency|product))\b`)
+	hashtagRe          = regexp.MustCompile(`#[\p{L}\d_]+`)
+	emailAddrRe        = regexp.MustCompile(`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`)
 
 	websiteRe            = regexp.MustCompile(`(?i)\b(?:https?://)?(?:www\.)?([a-z0-9-]{2,63}\.(?:com|in|io|ai|co|tech|org|net|app|dev|de|eu|uk|us|xyz))\b`)
 	founderRe            = regexp.MustCompile(`(?i)\b(?:co-?founder|founder|ceo|cto|owner|managing\s+director)\b`)
@@ -101,8 +107,8 @@ func AssessPost(text string, author AuthorInfo, emails []string, company string)
 	if m := personalDataRe.FindString(text); m != "" {
 		q.Hard = append(q.Hard, "asks for ID or bank details")
 	}
-	if m := jobSeekerRe.FindString(text) + jobSeekerLooseRe.FindString(text); m != "" && !hiringSelfRe.MatchString(text) {
-		q.Hard = append(q.Hard, fmt.Sprintf("job seeker's post, not an opening (%q)", strings.TrimSpace(m)))
+	if m := DetectJobSeeker(text); m != "" {
+		q.Hard = append(q.Hard, fmt.Sprintf("job seeker's post, not an opening (%q)", m))
 	}
 	if isJobList(text) {
 		q.Hard = append(q.Hard, "job-list repost: the author is not the employer")
@@ -306,6 +312,46 @@ func uniqueLower(list []string) []string {
 		}
 	}
 	return out
+}
+
+// DetectJobSeeker returns the matched job-seeker phrase if the post appears to be written by
+// someone looking for a job rather than recruiting, or "" if it does not.
+func DetectJobSeeker(text string) string {
+	// Normalize curly apostrophes so "I’m" matches "I'm".
+	normalized := strings.ReplaceAll(strings.ReplaceAll(text, "’", "'"), "‘", "'")
+
+	if hiringSelfRe.MatchString(normalized) {
+		return ""
+	}
+
+	// #OpenToWork and related self-promo hashtags are always job-seeker signals when not actively hiring.
+	if m := jobSeekerHashtagRe.FindString(normalized); m != "" {
+		return strings.TrimSpace(m)
+	}
+
+	if m := jobSeekerStudentRe.FindString(normalized); m != "" {
+		return strings.TrimSpace(m)
+	}
+
+	if m := jobSeekerContactRe.FindString(normalized); m != "" {
+		return strings.TrimSpace(m)
+	}
+
+	if m := jobSeekerIntroRe.FindString(normalized); m != "" {
+		return strings.TrimSpace(m)
+	}
+
+	// Only flag "immediate joiner" when it is not a hiring post asking for one.
+	if m := immediateJoinerRe.FindString(normalized); m != "" && !immediateHiringRe.MatchString(normalized) {
+		return strings.TrimSpace(m)
+	}
+
+	// First-person "I'm looking for a <role>" unless it clearly offers a role ("to join", "for our team").
+	if m := jobSeekerRe.FindString(normalized); m != "" && !hiringOfferPhraseRe.MatchString(normalized) {
+		return strings.TrimSpace(m)
+	}
+
+	return ""
 }
 
 // PaymentRequest returns why a reply looks like a fee scam ("asks for a registration fee"), or ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -563,4 +564,119 @@ func (h *OutreachHandler) ResendOutreachBatch(w http.ResponseWriter, r *http.Req
 		"count":   len(createdItems),
 		"created": createdItems,
 	})
+}
+
+var manualEmailRe = regexp.MustCompile(`(?i)^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$`)
+
+var manualPersonalDomains = map[string]bool{
+	"gmail.com": true, "googlemail.com": true, "yahoo.com": true, "yahoo.in": true,
+	"outlook.com": true, "hotmail.com": true, "live.com": true, "icloud.com": true,
+	"proton.me": true, "protonmail.com": true, "rediffmail.com": true,
+}
+
+// CreateManualOutreach handles POST /api/outreach/manual to manually add an email directly into the queue or drafts.
+func (h *OutreachHandler) CreateManualOutreach(w http.ResponseWriter, r *http.Request) {
+	if h.outreachStore == nil || h.contactStore == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "outreach or contact store is not configured"})
+		return
+	}
+
+	var payload struct {
+		Email       string `json:"email"`
+		Company     string `json:"company"`
+		Subject     string `json:"subject"`
+		Body        string `json:"body"`
+		Status      string `json:"status"`
+		ScheduledAt string `json:"scheduled_at"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(payload.Email))
+	if email == "" || !manualEmailRe.MatchString(email) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a valid recipient email address is required"})
+		return
+	}
+
+	subject := strings.TrimSpace(payload.Subject)
+	if subject == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "subject is required"})
+		return
+	}
+
+	body := strings.TrimSpace(payload.Body)
+	if body == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email body is required"})
+		return
+	}
+
+	status := model.OutreachStatusQueued
+	if strings.EqualFold(strings.TrimSpace(payload.Status), string(model.OutreachStatusDraft)) {
+		status = model.OutreachStatusDraft
+	}
+
+	var scheduledAt *time.Time
+	if raw := strings.TrimSpace(payload.ScheduledAt); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "scheduled_at must be a valid ISO-8601/RFC3339 timestamp"})
+			return
+		}
+		utc := t.UTC()
+		scheduledAt = &utc
+	}
+
+	domain := ""
+	if parts := strings.SplitN(email, "@", 2); len(parts) == 2 {
+		domain = parts[1]
+	}
+
+	company := strings.TrimSpace(payload.Company)
+	if company == "" && domain != "" && !manualPersonalDomains[domain] {
+		label := strings.Split(domain, ".")[0]
+		if len(label) > 0 {
+			company = strings.ToUpper(label[:1]) + label[1:]
+		}
+	}
+
+	contact, err := h.contactStore.SaveContact(r.Context(), &model.Contact{
+		Email:        email,
+		Company:      company,
+		Domain:       domain,
+		TrustScore:   100,
+		TrustReasons: []string{"manually added in queue"},
+	})
+	if err != nil || contact == nil {
+		msg := "failed to save contact"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": msg})
+		return
+	}
+
+	created, err := h.outreachStore.CreateOutreach(r.Context(), &model.Outreach{
+		ContactID:   contact.ID,
+		Kind:        model.OutreachKindInitial,
+		Subject:     subject,
+		Body:        body,
+		Status:      status,
+		ScheduledAt: scheduledAt,
+	})
+	if err != nil || created == nil {
+		msg := "failed to create outreach entry"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": msg})
+		return
+	}
+
+	created.ContactEmail = contact.Email
+	created.Company = contact.Company
+
+	writeJSON(w, http.StatusCreated, created)
 }

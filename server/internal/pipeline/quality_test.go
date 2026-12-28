@@ -133,18 +133,36 @@ func TestPaymentRequest(t *testing.T) {
 func TestJobSeekerAndDomainNaming(t *testing.T) {
 	seekers := []string{
 		"🚀 I'm actively looking for an AI/ML Engineer, Generative AI Developer or Python Developer opportunity",
+		"I’m looking for a Flutter Developer role with remote flexibility. Reach out at dev@gmail.com",
 		"Hello everyone! I'm Ankita Sharma, a final-year BCA student, currently looking for a 45-day internship",
 		"I'm actively seeking full-time opportunities as an AI/ML Engineer.",
 		"I am currently seeking new opportunities in Software Engineering and would appreciate your support.",
 		"#OpenToWork Python developer, 1 year of experience",
 		"I'm actively seeking full-time opportunities as an AI/ML Engineer. If your organization is hiring for AI/ML roles, connect with me.",
+		"Immediate joiner | 2 years experience in React & Node.js. Feel free to reach out to me at john@gmail.com",
+		"Hi connections, I'm a B.Tech CSE student eager to start my career in backend development. Any leads would be appreciated!",
+		"I recently graduated in 2026 and am happy to share my resume. Drop me a mail at me@gmail.com",
+		"Available to join immediately. Please refer me if there is any opening for Golang developers.",
+		"Open to remote freelance or full-time positions. Attached is my CV: candidate@gmail.com",
 	}
 	for _, s := range seekers {
 		if q := AssessPost(s+" me@gmail.com", AuthorInfo{}, []string{"me@gmail.com"}, ""); !strings.Contains(strings.Join(q.Hard, ";"), "job seeker") {
 			t.Errorf("job seeker post not caught: %q", s)
 		}
+		if res := ExtractPostWithRegex(s + " me@gmail.com"); res.IsHiringPost {
+			t.Errorf("ExtractPostWithRegex marked job seeker as hiring: %q", s)
+		}
 	}
-	for _, s := range []string{"I'm looking for an intern to join my startup.", "We are looking for interns!", "I am seeking talented interns for my AI startup.", "We're hiring! Final-year students looking for internships can apply.", "I'm hiring: I'm a founder and final-year students looking for opportunities should apply."} {
+	for _, s := range []string{
+		"I'm looking for an intern to join my startup.",
+		"We are looking for interns!",
+		"I am seeking talented interns for my AI startup.",
+		"We're hiring! Final-year students looking for internships can apply.",
+		"I'm hiring: I'm a founder and final-year students looking for opportunities should apply.",
+		"Hiring Backend Engineer (Immediate joiner preferred). Email careers@acme.com",
+		"Looking for an immediate joiner to build our Flutter app. Send your resume to hr@acme.com",
+		"We're hiring a Software Engineer at Acme. Immediate joiners welcome!",
+	} {
 		if q := AssessPost(s, AuthorInfo{}, nil, ""); len(q.Hard) > 0 {
 			t.Errorf("hiring post flagged as job seeker: %q %v", s, q.Hard)
 		}

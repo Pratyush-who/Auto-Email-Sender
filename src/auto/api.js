@@ -170,6 +170,20 @@ export const api = {
     return request('/api/outreach/queue', { method: 'DELETE' })
   },
 
+  async createManualOutreach({ email, company = '', subject, body, status = 'queued', scheduledAt = '' }) {
+    return request('/api/outreach/manual', {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        company,
+        subject,
+        body,
+        status,
+        scheduled_at: scheduledAt,
+      }),
+    })
+  },
+
   async updateOutreach(id, { subject, body, status }) {
     return request(`/api/outreach/${id}`, {
       method: 'PUT',

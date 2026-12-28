@@ -106,6 +106,7 @@ func SetupRouter(deps RouterDependencies) *chi.Mux {
 
 		// Outreach & Composer
 		api.Get("/outreach", outreachHandler.ListOutreach)
+		api.Post("/outreach/manual", outreachHandler.CreateManualOutreach)
 		api.Delete("/outreach/queue", outreachHandler.ClearQueue)
 		api.Post("/outreach/resend-batch", outreachHandler.ResendOutreachBatch)
 		api.Get("/outreach/{id}", outreachHandler.GetOutreach)
